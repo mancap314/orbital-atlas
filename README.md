@@ -6,6 +6,8 @@
 [![satellite.js](https://img.shields.io/badge/SGP4-satellite.js%207-1f6feb)](https://github.com/shashwatak/satellite-js)
 [![GitHub last commit](https://img.shields.io/github/last-commit/mancap314/orbital-atlas)](https://github.com/mancap314/orbital-atlas/commits/main)
 
+Try the **[live app](https://mancap314.github.io/orbital-atlas/)** in your browser.
+
 ![Orbital Atlas Demo](assets/demo.webp)
 
 An interactive **Three.js** and **SGP4 (`satellite.js`)** orbital visualization that tracks **10,000+ active satellites** around Earth in real time from space.
