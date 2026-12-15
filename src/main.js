@@ -1186,6 +1186,39 @@ topLeftPanel.querySelector('#sidebar-body').addEventListener('click', (e) => {
   topLeftPanel.classList.add('collapsed');
 });
 
+// Touch swipe-up to fold / swipe-down on header to expand on mobile
+let menuTouchStart = null;
+topLeftPanel.addEventListener('touchstart', (e) => {
+  if (!isMobileViewport() || e.touches.length !== 1) return;
+  const t = e.touches[0];
+  const atBottom =
+    topLeftPanel.scrollTop + topLeftPanel.clientHeight >= topLeftPanel.scrollHeight - 6;
+  menuTouchStart = {
+    x: t.clientX,
+    y: t.clientY,
+    onHeader: Boolean(e.target.closest('.brand-row')),
+    atBottom,
+  };
+}, { passive: true });
+
+topLeftPanel.addEventListener('touchend', (e) => {
+  if (!menuTouchStart || !isMobileViewport() || e.changedTouches.length !== 1) return;
+  const t = e.changedTouches[0];
+  const dx = t.clientX - menuTouchStart.x;
+  const dy = t.clientY - menuTouchStart.y;
+  const isVertical = Math.abs(dy) > Math.abs(dx) * 1.2;
+  const isCollapsed = topLeftPanel.classList.contains('collapsed');
+
+  if (isVertical) {
+    if (!isCollapsed && dy < -42 && (menuTouchStart.onHeader || menuTouchStart.atBottom)) {
+      topLeftPanel.classList.add('collapsed');
+    } else if (isCollapsed && dy > 32 && menuTouchStart.onHeader) {
+      topLeftPanel.classList.remove('collapsed');
+    }
+  }
+  menuTouchStart = null;
+}, { passive: true });
+
 // --- Catalog Loading & CelesTrak Sync ---
 const dataStatusEl = document.getElementById('data-status');
 const btnSync = document.getElementById('btn-sync-celestrak');

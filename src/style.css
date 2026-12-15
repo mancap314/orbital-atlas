@@ -754,6 +754,16 @@ body {
     display: none;
   }
 
+  #hud-top-left:not(.collapsed) .sidebar-body::after {
+    content: "";
+    display: block;
+    width: 36px;
+    height: 4px;
+    margin: 4px auto 0;
+    border-radius: 999px;
+    background: rgba(186, 212, 238, 0.28);
+  }
+
   #inspector {
     top: auto;
     bottom: calc(76px + env(safe-area-inset-bottom));
