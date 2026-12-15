@@ -1,0 +1,6 @@
+node_modules/
+dist/
+public/data/active.csv
+public/orbital-atlas.zip
+.DS_Store
+*.log

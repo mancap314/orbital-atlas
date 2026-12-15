@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Orbital Atlas — Live 3D Satellite Tracker</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='9' fill='%23163b63' stroke='%2358c4dc' stroke-width='1.5'/%3E%3Cellipse cx='16' cy='16' rx='14' ry='5.5' fill='none' stroke='%23f47264' stroke-width='1.4' transform='rotate(-26 16 16)'/%3E%3Ccircle cx='26.5' cy='11' r='2.3' fill='%23ffffff'/%3E%3C/svg%3E"
+    />
+    <meta
+      name="description"
+      content="Interactive Three.js and SGP4 Web Worker orbital visualization tracking 10,000+ satellites around Earth with 3D spacecraft models and ground-station pass predictions."
+    />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="viewport" aria-label="Interactive 3D Earth and satellite orbital view"></div>
+
+    <!-- Top-left mission control panel -->
+    <header id="hud-top-left" class="hud-panel">
+      <div class="brand-row">
+        <div class="brand-title">
+          <h1>ORBITAL ATLAS</h1>
+          <span class="subtitle">SGP4 WORKER / THREE.JS 3D</span>
+        </div>
+        <button id="btn-toggle-sidebar" class="icon-btn mobile-only" aria-label="Toggle controls" title="Toggle controls">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+            <path d="M2 4h12M2 8h12M2 12h12" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
+
+      <div id="sidebar-body" class="sidebar-body">
+        <div class="search-wrap">
+          <svg class="search-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+            <circle cx="7" cy="7" r="4.8" />
+            <path d="M10.8 10.8L14 14" stroke-linecap="round" />
+          </svg>
+          <input
+            id="sat-search"
+            type="text"
+            placeholder="Search 10,000+ sats (ISS, GPS, Starlink)..."
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <button id="btn-clear-search" class="clear-btn hidden" aria-label="Clear search">&times;</button>
+        </div>
+        <ul id="search-results" class="search-results hidden" role="listbox"></ul>
+
+        <div class="section-label">CONSTELLATIONS</div>
+        <div id="filter-chips" class="chip-grid" role="group" aria-label="Satellite category filters">
+          <button class="chip active" data-cat="all">All <span class="chip-count" data-count="all">0</span></button>
+          <button class="chip" data-cat="stations"><span class="dot dot-stations"></span>Stations <span class="chip-count" data-count="stations">0</span></button>
+          <button class="chip" data-cat="leo"><span class="dot dot-leo"></span>LEO Comms <span class="chip-count" data-count="leo">0</span></button>
+          <button class="chip" data-cat="gnss"><span class="dot dot-gnss"></span>GNSS / MEO <span class="chip-count" data-count="gnss">0</span></button>
+          <button class="chip" data-cat="geo"><span class="dot dot-geo"></span>GEO <span class="chip-count" data-count="geo">0</span></button>
+          <button class="chip" data-cat="science"><span class="dot dot-science"></span>Science / EO <span class="chip-count" data-count="science">0</span></button>
+        </div>
+
+        <div class="section-label">QUICK TARGETS</div>
+        <div class="quick-targets" id="quick-targets">
+          <button class="target-btn" data-norad="25544">ISS (ZARYA)</button>
+          <button class="target-btn" data-norad="48274">CSS (TIANGONG)</button>
+          <button class="target-btn" data-norad="20580">HUBBLE</button>
+          <button class="target-btn" data-norad="43013">NOAA-20</button>
+          <button class="target-btn" data-norad="51850">GOES-18</button>
+        </div>
+
+        <div class="section-label">GROUND STATION</div>
+        <div class="ground-box">
+          <div class="ground-row">
+            <select id="station-preset" class="compact-select full-width" aria-label="Ground station location">
+              <option value="zurich" selected>Zurich, CH (47.38°N, 8.54°E)</option>
+              <option value="geneva">Geneva, CH (46.23°N, 6.06°E)</option>
+              <option value="canaveral">Cape Canaveral, US (28.39°N, 80.60°W)</option>
+              <option value="kourou">ESA Kourou, GF (5.24°N, 52.77°W)</option>
+              <option value="tokyo">Tokyo, JP (35.68°N, 139.65°E)</option>
+              <option value="sydney">Sydney, AU (33.87°S, 151.21°E)</option>
+              <option value="custom">Custom (Shift+Click Globe)</option>
+            </select>
+            <button id="btn-focus-station" class="icon-btn" title="Focus ground station" aria-label="Focus ground station">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6">
+                <circle cx="8" cy="8" r="3" />
+                <path d="M8 1.5v2.5M8 12v2.5M1.5 8H4M12 8h2.5" stroke-linecap="round" />
+              </svg>
+            </button>
+          </div>
+          <div id="station-coords" class="station-hint">Shift+Click Earth to relocate station</div>
+        </div>
+
+        <div class="section-label">DISPLAY &amp; DATA</div>
+        <div class="toggle-list">
+          <label class="toggle-row">
+            <span>Reference Frame</span>
+            <select id="frame-select" class="compact-select" aria-label="Reference frame">
+              <option value="eci" selected>ECI (Inertial)</option>
+              <option value="ecef">ECEF (Earth-Fixed)</option>
+            </select>
+          </label>
+          <label class="toggle-row">
+            <span>Atmosphere &amp; Clouds</span>
+            <input id="toggle-clouds" type="checkbox" checked />
+          </label>
+          <label class="toggle-row">
+            <span>Sun Illumination</span>
+            <input id="toggle-sun" type="checkbox" checked />
+          </label>
+          <label class="toggle-row">
+            <span>Lat/Lon Graticule</span>
+            <input id="toggle-grid" type="checkbox" />
+          </label>
+        </div>
+
+        <div class="data-actions">
+          <button id="btn-sync-celestrak" class="action-btn" title="Fetch live GP CSV from CelesTrak">
+            Sync CelesTrak
+          </button>
+          <label class="action-btn secondary" for="csv-upload" title="Load a downloaded CelesTrak GP CSV file">
+            Load GP CSV
+            <input id="csv-upload" type="file" accept=".csv,.txt" class="sr-only" />
+          </label>
+        </div>
+        <a
+          id="btn-download-zip"
+          href="./orbital-atlas.zip"
+          download="orbital-atlas.zip"
+          class="action-btn secondary"
+          style="text-decoration:none"
+          title="Download complete source project archive (40 KB)"
+        >
+          Download Source .zip (40 KB)
+        </a>
+        <div id="data-status" class="data-status">Initializing SGP4 worker...</div>
+      </div>
+    </header>
+
+    <!-- Right telemetry, 3D inspect & pass prediction inspector -->
+    <aside id="inspector" class="hud-panel hidden" aria-live="polite">
+      <div class="inspector-header">
+        <div>
+          <div id="insp-category" class="insp-badge">STATION</div>
+          <h2 id="insp-name">ISS (ZARYA)</h2>
+          <div id="insp-meta" class="insp-meta">NORAD 25544 &middot; COSPAR 1998-067A</div>
+        </div>
+        <button id="btn-close-inspector" class="icon-btn" aria-label="Deselect satellite">&times;</button>
+      </div>
+
+      <div class="telemetry-grid">
+        <div class="metric">
+          <span class="metric-label">ALTITUDE</span>
+          <span id="insp-alt" class="metric-value">--</span>
+        </div>
+        <div class="metric">
+          <span class="metric-label">VELOCITY</span>
+          <span id="insp-vel" class="metric-value">--</span>
+        </div>
+        <div class="metric">
+          <span class="metric-label">LATITUDE</span>
+          <span id="insp-lat" class="metric-value">--</span>
+        </div>
+        <div class="metric">
+          <span class="metric-label">LONGITUDE</span>
+          <span id="insp-lon" class="metric-value">--</span>
+        </div>
+        <div class="metric">
+          <span class="metric-label">INCLINATION</span>
+          <span id="insp-inc" class="metric-value">--</span>
+        </div>
+        <div class="metric">
+          <span class="metric-label">PERIOD</span>
+          <span id="insp-period" class="metric-value">--</span>
+        </div>
+      </div>
+
+      <div class="inspector-actions triple">
+        <button id="btn-inspect-3d" class="action-btn" title="Fly up close to view the 3D spacecraft model">Inspect 3D</button>
+        <button id="btn-follow" class="action-btn secondary">Follow</button>
+        <button id="btn-ground-track" class="action-btn secondary active">Orbit</button>
+      </div>
+
+      <!-- Ground station live look angles & upcoming passes -->
+      <div class="pass-section">
+        <div class="pass-header">
+          <span id="pass-station-title" class="section-label">PASSES · ZURICH, CH</span>
+          <span id="los-status" class="los-pill">BELOW HORIZON</span>
+        </div>
+        <div class="look-row">
+          <div><span class="metric-label">EL</span> <span id="look-el" class="look-val">--</span></div>
+          <div><span class="metric-label">AZ</span> <span id="look-az" class="look-val">--</span></div>
+          <div><span class="metric-label">RNG</span> <span id="look-rng" class="look-val">--</span></div>
+        </div>
+        <div id="pass-list" class="pass-list">
+          <div class="pass-empty">Computing 24h passes...</div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Hover tooltip -->
+    <div id="hover-tooltip" class="hover-tooltip hidden"></div>
+
+    <!-- Bottom time & worker performance bar -->
+    <footer id="hud-bottom" class="hud-panel">
+      <div class="clock-block">
+        <span id="sim-utc" class="clock-time">2026-12-15 00:00:00 UTC</span>
+        <span id="sim-rate-badge" class="rate-badge">LIVE 1&times;</span>
+      </div>
+
+      <div class="time-controls" role="group" aria-label="Simulation speed controls">
+        <button id="btn-play-pause" class="time-btn" title="Pause / Resume">Pause</button>
+        <button class="time-btn speed-btn active" data-speed="1">1&times;</button>
+        <button class="time-btn speed-btn" data-speed="10">10&times;</button>
+        <button class="time-btn speed-btn" data-speed="60">60&times;</button>
+        <button class="time-btn speed-btn" data-speed="300">300&times;</button>
+        <button class="time-btn speed-btn" data-speed="1000">1000&times;</button>
+        <button id="btn-now" class="time-btn" title="Reset to real-time UTC">Live</button>
+      </div>
+
+      <div class="stats-block">
+        <span id="stat-tracked">0 tracked</span>
+        <span class="sep">&middot;</span>
+        <span id="stat-worker">Worker --ms</span>
+        <span class="sep">&middot;</span>
+        <span id="stat-fps">-- FPS</span>
+        <button id="btn-reset-cam" class="time-btn" title="Reset camera view">Reset View</button>
+      </div>
+    </footer>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

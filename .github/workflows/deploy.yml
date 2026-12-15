@@ -1,0 +1,61 @@
+name: Deploy Orbital Atlas to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    # Refresh CelesTrak GP catalog every 4 hours (respecting CelesTrak's 2-hour minimum policy)
+    - cron: '0 */4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Fetch latest CelesTrak Active GP CSV snapshot
+        run: |
+          mkdir -p public/data
+          curl --fail --silent --show-error --max-time 30 \
+            -A "OrbitalAtlasGitHubPages/1.0" \
+            "https://celestrak.org/NORAD/elements/gp.php?GROUP=active&FORMAT=csv" \
+            -o public/data/active.csv || echo "CelesTrak fetch skipped; app will use built-in SGP4 catalog."
+
+      - name: Build static bundle
+        run: npm run build
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
