@@ -336,7 +336,7 @@ function buildSatellitePoints(catalog) {
         vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
         float dist = max(-mvPosition.z, 0.12);
         float baseSize = aSize * (aSelected > 0.5 ? 2.5 : 1.0);
-        gl_PointSize = clamp(baseSize * (12.5 / pow(dist, 0.48)) * uPixelRatio, 2.2 * uPixelRatio, 22.0 * uPixelRatio);
+        gl_PointSize = clamp(baseSize * (8.75 / pow(dist, 0.48)) * uPixelRatio, 1.54 * uPixelRatio, 15.4 * uPixelRatio);
         gl_Position = projectionMatrix * mvPosition;
       }
     `,
