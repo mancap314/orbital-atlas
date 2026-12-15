@@ -471,22 +471,24 @@ export function createEarthSystem() {
         float oceanSpec = texture2D(uSpecMap, vUv).r;
 
         float ndotl = dot(N, L);
-        float dayFactor = mix(1.0, smoothstep(-0.18, 0.22, ndotl), uUseSun);
-        float diffuse = mix(0.95, pow(max(ndotl, 0.0), 0.78), uUseSun);
+        float dayFactor = mix(1.0, smoothstep(-0.14, 0.20, ndotl), uUseSun);
+        float diffuse = mix(1.0, pow(max(ndotl, 0.0), 0.52), uUseSun);
 
         // Soft warm twilight band right on the solar terminator
         float twilight = uUseSun * exp(-pow((ndotl + 0.02) / 0.10, 2.0));
-        vec3 twilightTint = vec3(0.88, 0.36, 0.14) * twilight * 0.24;
+        vec3 twilightTint = vec3(0.88, 0.36, 0.14) * twilight * 0.20;
 
         // Ocean sun glint
         vec3 H = normalize(L + V);
-        float spec = pow(max(dot(N, H), 0.0), 38.0) * oceanSpec * max(ndotl, 0.0) * 0.44 * uUseSun;
+        float spec = pow(max(dot(N, H), 0.0), 42.0) * oceanSpec * max(ndotl, 0.0) * 0.38 * uUseSun;
 
-        // Atmospheric Fresnel limb scattering
-        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.2);
-        vec3 rimColor = vec3(0.28, 0.64, 1.0) * fresnel * (0.30 + 0.55 * dayFactor);
+        // Subtle atmospheric Fresnel limb scattering (reduced on day side for crisp geography)
+        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.4);
+        vec3 rimColor = vec3(0.28, 0.64, 1.0) * fresnel * (0.24 + 0.32 * dayFactor);
 
-        vec3 dayLit = dayTex * (0.28 + 0.92 * diffuse) + vec3(0.86, 0.94, 1.0) * spec;
+        // Compensate linear-sampled sRGB day texture so sunlit continents & oceans are vivid and clear
+        vec3 dayClear = pow(max(dayTex, vec3(0.0)), vec3(0.68));
+        vec3 dayLit = dayClear * (0.48 + 0.78 * diffuse) + vec3(0.88, 0.95, 1.0) * spec;
         // Keep dark-side continents gently legible with subtle earthshine + warm city lights
         vec3 nightLit = nightTex * 1.4 + dayTex * 0.14;
 
@@ -528,7 +530,7 @@ export function createEarthSystem() {
         vec4 c = texture2D(uCloudMap, vUv);
         float ndotl = dot(normalize(vWorldNormal), normalize(uSunDir));
         float lit = mix(0.92, 0.18 + 0.82 * smoothstep(-0.18, 0.24, ndotl), uUseSun);
-        gl_FragColor = vec4(c.rgb * lit, c.a * 0.45);
+        gl_FragColor = vec4(c.rgb * lit, c.a * 0.28);
       }
     `,
   });

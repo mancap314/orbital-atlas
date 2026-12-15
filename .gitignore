@@ -2,5 +2,7 @@ node_modules/
 dist/
 public/data/active.csv
 public/orbital-atlas.zip
+assets/orbital-atlas.mp4
+assets/orbital-atlas.gif
 .DS_Store
 *.log

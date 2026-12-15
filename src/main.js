@@ -59,12 +59,31 @@ const viewport = document.getElementById('viewport');
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x020409);
 
+const DEFAULT_CAMERA_DIST = 3.65;
+const isMobileViewport = () => window.innerWidth <= 760;
+
+function getDefaultCameraDist() {
+  const aspect = window.innerWidth / Math.max(window.innerHeight, 1);
+  return Math.max(DEFAULT_CAMERA_DIST, 3.1 / Math.max(aspect, 0.4));
+}
+
 const camera = new THREE.PerspectiveCamera(
   45,
   window.innerWidth / window.innerHeight,
   0.002,
   400
 );
+
+function applyCameraFraming() {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  camera.aspect = w / h;
+  // Shift the optical center slightly downward so Earth sits a bit higher above the bottom HUD
+  const vShift = isMobileViewport() ? 0.03 : 0.055;
+  camera.setViewOffset(w, h, 0, Math.round(h * vShift), w, h);
+  camera.updateProjectionMatrix();
+}
+applyCameraFraming();
 
 const renderer = new THREE.WebGLRenderer({
   antialias: true,
@@ -186,7 +205,7 @@ const state = {
   activeCategory: 'all',
   frame: 'eci',
   simTimeMs: Date.now(),
-  speed: 1,
+  speed: 50,
   paused: false,
   selectedIndex: -1,
   selectedSatrec: null,
@@ -703,7 +722,7 @@ function startCameraFly(endPos, endTarget = new THREE.Vector3(0, 0, 0), duration
   };
 }
 
-function getSunlitDefaultCameraPos(distance = 3.25) {
+function getSunlitDefaultCameraPos(distance = getDefaultCameraDist()) {
   // Position camera on the sunlit side slightly north & oblique so continents + twilight terminator both shine
   const sun = _sunVec.clone().normalize();
   const up = new THREE.Vector3(0, 1, 0);
@@ -888,12 +907,19 @@ renderer.domElement.addEventListener('pointermove', (e) => {
   }
 });
 
+renderer.domElement.addEventListener('pointerleave', () => {
+  state.hoveredIndex = -1;
+  viewport.classList.remove('pointer');
+  hoverTooltip.classList.add('hidden');
+});
+
 renderer.domElement.addEventListener('pointerdown', (e) => {
   pointerDownPos = { x: e.clientX, y: e.clientY };
   flyAnim = null;
 });
 
 renderer.domElement.addEventListener('pointerup', (e) => {
+  if (e.button !== 0) return;
   const moved = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
   if (moved > 5) return;
 
@@ -919,7 +945,12 @@ renderer.domElement.addEventListener('pointerup', (e) => {
   const idx = pickSatelliteAt(e.clientX, e.clientY, 15);
   if (idx >= 0) {
     selectSatellite(idx, { fly: false });
+    return;
   }
+
+  // Click anywhere else on the 3D viewport to toggle pause / resume
+  state.paused = !state.paused;
+  updateRateBadge();
 });
 
 // --- Ground Station Controls ---
@@ -975,6 +1006,7 @@ document.getElementById('quick-targets').addEventListener('click', (e) => {
   const btn = e.target.closest('.target-btn');
   if (!btn) return;
   selectByNorad(Number(btn.dataset.norad), true);
+  if (isMobileViewport()) topLeftPanel.classList.add('collapsed');
 });
 
 document.getElementById('btn-close-inspector').addEventListener('click', () => {
@@ -1059,6 +1091,7 @@ searchResults.addEventListener('click', (e) => {
   if (!li) return;
   selectSatellite(Number(li.dataset.idx), { fly: true });
   searchResults.classList.add('hidden');
+  if (isMobileViewport()) topLeftPanel.classList.add('collapsed');
 });
 
 // Display toggles
@@ -1126,11 +1159,14 @@ document.getElementById('btn-reset-cam').addEventListener('click', () => {
   state.inspect3D = false;
   syncFollowButtons();
   controls.minDistance = 1.12;
-  startCameraFly(getSunlitDefaultCameraPos(3.25), new THREE.Vector3(0, 0, 0), 800);
+  startCameraFly(getSunlitDefaultCameraPos(getDefaultCameraDist()), new THREE.Vector3(0, 0, 0), 800);
 });
 
-// Mobile sidebar collapse
+// Mobile sidebar collapse (start collapsed on small screens so Earth is immediately visible)
 const topLeftPanel = document.getElementById('hud-top-left');
+if (isMobileViewport()) {
+  topLeftPanel.classList.add('collapsed');
+}
 document.getElementById('btn-toggle-sidebar').addEventListener('click', () => {
   topLeftPanel.classList.toggle('collapsed');
 });
@@ -1191,7 +1227,7 @@ document.getElementById('csv-upload').addEventListener('change', async (e) => {
 
 // --- Initialize Sunlit View, Ground Station & 10,000+ SGP4 Catalog ---
 updateEarthAndSun(new Date(state.simTimeMs));
-camera.position.copy(getSunlitDefaultCameraPos(3.25));
+camera.position.copy(getSunlitDefaultCameraPos(getDefaultCameraDist()));
 controls.target.set(0, 0, 0);
 controls.update();
 
@@ -1201,12 +1237,19 @@ loadCatalog(
   `Catalog: ${seedCatalog.length.toLocaleString()} SGP4 orbits (Web Worker)`
 );
 setGroundStation(STATION_PRESETS.zurich, 'zurich');
-selectByNorad(25544, false);
+if (!isMobileViewport()) {
+  selectByNorad(25544, false);
+}
 
 // On GitHub Pages, automatically load the scheduled CelesTrak GP CSV snapshot if present
 fetchStaticSnapshot().then((liveSnapshot) => {
   if (!liveSnapshot) return;
-  const currentNorad = state.selectedIndex >= 0 ? state.catalog[state.selectedIndex]?.norad : 25544;
+  const currentNorad =
+    state.selectedIndex >= 0
+      ? state.catalog[state.selectedIndex]?.norad
+      : isMobileViewport()
+        ? null
+        : 25544;
   loadCatalog(
     liveSnapshot,
     `Live CelesTrak GP Snapshot (${liveSnapshot.length.toLocaleString()} active)`
@@ -1214,20 +1257,9 @@ fetchStaticSnapshot().then((liveSnapshot) => {
   if (currentNorad) selectByNorad(currentNorad, false);
 });
 
-// Hide the local source-zip download link when deployed statically without the zip
-const downloadZipBtn = document.getElementById('btn-download-zip');
-if (downloadZipBtn) {
-  fetch('./orbital-atlas.zip', { method: 'HEAD' })
-    .then((r) => {
-      if (!r.ok) downloadZipBtn.classList.add('hidden');
-    })
-    .catch(() => downloadZipBtn.classList.add('hidden'));
-}
-
 // --- Resize Handler ---
 window.addEventListener('resize', () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
-  camera.updateProjectionMatrix();
+  applyCameraFraming();
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 

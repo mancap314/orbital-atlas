@@ -23,7 +23,6 @@
       <div class="brand-row">
         <div class="brand-title">
           <h1>ORBITAL ATLAS</h1>
-          <span class="subtitle">SGP4 WORKER / THREE.JS 3D</span>
         </div>
         <button id="btn-toggle-sidebar" class="icon-btn mobile-only" aria-label="Toggle controls" title="Toggle controls">
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
@@ -123,14 +122,15 @@
           </label>
         </div>
         <a
-          id="btn-download-zip"
-          href="./orbital-atlas.zip"
-          download="orbital-atlas.zip"
+          id="btn-github-repo"
+          href="https://github.com/mancap314/orbital-atlas"
+          target="_blank"
+          rel="noopener noreferrer"
           class="action-btn secondary"
           style="text-decoration:none"
-          title="Download complete source project archive (40 KB)"
+          title="View Orbital Atlas on GitHub"
         >
-          Download Source .zip (40 KB)
+          GitHub Repo
         </a>
         <div id="data-status" class="data-status">Initializing SGP4 worker...</div>
       </div>
@@ -204,15 +204,15 @@
     <footer id="hud-bottom" class="hud-panel">
       <div class="clock-block">
         <span id="sim-utc" class="clock-time">2026-12-15 00:00:00 UTC</span>
-        <span id="sim-rate-badge" class="rate-badge">LIVE 1&times;</span>
+        <span id="sim-rate-badge" class="rate-badge">WARP 50&times;</span>
       </div>
 
       <div class="time-controls" role="group" aria-label="Simulation speed controls">
         <button id="btn-play-pause" class="time-btn" title="Pause / Resume">Pause</button>
-        <button class="time-btn speed-btn active" data-speed="1">1&times;</button>
+        <button class="time-btn speed-btn" data-speed="1">1&times;</button>
         <button class="time-btn speed-btn" data-speed="10">10&times;</button>
-        <button class="time-btn speed-btn" data-speed="60">60&times;</button>
-        <button class="time-btn speed-btn" data-speed="300">300&times;</button>
+        <button class="time-btn speed-btn active" data-speed="50">50&times;</button>
+        <button class="time-btn speed-btn" data-speed="150">150&times;</button>
         <button class="time-btn speed-btn" data-speed="1000">1000&times;</button>
         <button id="btn-now" class="time-btn" title="Reset to real-time UTC">Live</button>
       </div>
