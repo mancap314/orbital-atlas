@@ -203,6 +203,7 @@ function updateGroundStationGeometry(latDeg, lonDeg, satAltKm = 420, minElevDeg 
 const state = {
   catalog: [],
   activeCategory: 'all',
+  maxAltKm: Infinity,
   frame: 'eci',
   simTimeMs: Date.now(),
   speed: 50,
@@ -294,12 +295,13 @@ function buildSatellitePoints(catalog) {
 
   const tmpColor = new THREE.Color();
   for (let i = 0; i < n; i++) {
-    const meta = CATEGORY_META[catalog[i].category] || CATEGORY_META.leo;
-    tmpColor.setHex(meta.color);
+    const sat = catalog[i];
+    const meta = CATEGORY_META[sat.category] || CATEGORY_META.leo;
+    tmpColor.setHex(sat.isDecaying ? 0xfb923c : meta.color);
     colors[i * 3] = tmpColor.r;
     colors[i * 3 + 1] = tmpColor.g;
     colors[i * 3 + 2] = tmpColor.b;
-    sizes[i] = meta.size;
+    sizes[i] = sat.isDecaying ? Math.max(meta.size, 1.15) : meta.size;
     satVisibility[i] = 1.0;
     satSelectedAttr[i] = 0.0;
   }
@@ -682,12 +684,24 @@ passListEl.addEventListener('click', (e) => {
   focusGroundStation(2.25);
 });
 
-// --- Category Filtering ---
-function applyCategoryFilter(cat) {
+// --- Category & Altitude Filtering ---
+function sliderToMaxAltKm(val) {
+  if (val >= 100) return Infinity;
+  if (val <= 40) return Math.round(200 + (val / 40) * 400); // 200–600 km (fine LEO/decay control)
+  if (val <= 70) return Math.round(600 + ((val - 40) / 30) * 1400); // 600–2,000 km
+  if (val <= 90) return Math.round(2000 + ((val - 70) / 20) * 23000); // 2,000–25,000 km (MEO)
+  return Math.round(25000 + ((val - 90) / 9) * 17000); // 25,000–42,000 km (GEO)
+}
+
+function applyCategoryFilter(cat = state.activeCategory) {
   state.activeCategory = cat;
+  const maxAlt = state.maxAltKm;
   let visibleCount = 0;
   for (let i = 0; i < state.catalog.length; i++) {
-    const match = cat === 'all' || state.catalog[i].category === cat;
+    const sat = state.catalog[i];
+    const catMatch = cat === 'all' || (cat === 'decaying' ? Boolean(sat.isDecaying) : sat.category === cat);
+    const altMatch = !Number.isFinite(maxAlt) || (sat.perigeeKm <= maxAlt || sat.meanAltKm <= maxAlt);
+    const match = catMatch && altMatch;
     satVisibility[i] = match ? 1.0 : 0.0;
     if (match) visibleCount++;
   }
@@ -698,9 +712,10 @@ function applyCategoryFilter(cat) {
 }
 
 function updateCategoryCounts() {
-  const counts = { all: state.catalog.length, stations: 0, leo: 0, gnss: 0, geo: 0, science: 0 };
+  const counts = { all: state.catalog.length, stations: 0, leo: 0, gnss: 0, geo: 0, science: 0, decaying: 0 };
   for (const s of state.catalog) {
     if (counts[s.category] !== undefined) counts[s.category]++;
+    if (s.isDecaying) counts.decaying++;
   }
   for (const [key, val] of Object.entries(counts)) {
     const el = document.querySelector(`[data-count="${key}"]`);
@@ -818,6 +833,9 @@ function selectSatellite(idx, { fly = false, inspect3D = false } = {}) {
   }
 
   if (satVisibility[idx] < 0.5) {
+    state.maxAltKm = Infinity;
+    altSlider.value = '100';
+    altFilterValue.textContent = 'All';
     setActiveCategoryChip('all');
   }
 
@@ -831,8 +849,10 @@ function selectSatellite(idx, { fly = false, inspect3D = false } = {}) {
   syncFollowButtons();
 
   const meta = CATEGORY_META[sat.category] || CATEGORY_META.leo;
-  inspCategory.textContent = meta.label;
-  inspCategory.style.color = meta.hex;
+  inspCategory.textContent = sat.isDecaying
+    ? `${meta.label} · DECAYING (B* ${sat.bstar.toExponential(1)})`
+    : meta.label;
+  inspCategory.style.color = sat.isDecaying ? '#fb923c' : meta.hex;
   inspName.textContent = sat.name;
   inspMeta.textContent = `NORAD ${sat.norad} · COSPAR ${sat.cospar}`;
   inspectorEl.classList.remove('hidden');
@@ -1008,6 +1028,15 @@ document.getElementById('filter-chips').addEventListener('click', (e) => {
   const btn = e.target.closest('.chip');
   if (!btn) return;
   setActiveCategoryChip(btn.dataset.cat);
+});
+
+const altSlider = document.getElementById('alt-slider');
+const altFilterValue = document.getElementById('alt-filter-value');
+altSlider.addEventListener('input', (e) => {
+  const maxKm = sliderToMaxAltKm(Number(e.target.value));
+  state.maxAltKm = maxKm;
+  altFilterValue.textContent = Number.isFinite(maxKm) ? `≤ ${maxKm.toLocaleString()} km` : 'All';
+  applyCategoryFilter(state.activeCategory);
 });
 
 document.getElementById('quick-targets').addEventListener('click', (e) => {

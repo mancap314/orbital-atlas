@@ -17,6 +17,16 @@ function altitudeToMeanMotion(altKm) {
   return 86400 / periodSec;
 }
 
+function meanMotionToSemiMajorAxisKm(meanMotion) {
+  const nRadSec = (meanMotion * 2 * Math.PI) / 86400;
+  return Math.cbrt(MU_EARTH / (nRadSec * nRadSec));
+}
+
+export function isDecayingOrbit({ category, perigeeKm, meanAltKm, bstar }) {
+  if (category === 'stations') return perigeeKm < 340;
+  return perigeeKm < 385 || (meanAltKm < 430 && Math.abs(bstar) >= 0.0006);
+}
+
 function makeOmmRecord({
   name,
   cospar,
@@ -116,6 +126,11 @@ function buildMetadataEntry(omm, explicitCategory = null) {
   const ecc = Number(omm.ECCENTRICITY);
   if (!Number.isFinite(meanMotion) || meanMotion <= 0) return null;
   const category = explicitCategory || classifySatellite(omm.OBJECT_NAME, meanMotion, ecc);
+  const aKm = meanMotionToSemiMajorAxisKm(meanMotion);
+  const meanAltKm = aKm - R_EARTH;
+  const perigeeKm = aKm * (1 - Math.max(0, ecc)) - R_EARTH;
+  const bstar = Number(omm.BSTAR) || 0;
+  const isDecaying = isDecayingOrbit({ category, perigeeKm, meanAltKm, bstar });
   return {
     name: String(omm.OBJECT_NAME || `SAT-${omm.NORAD_CAT_ID}`).trim(),
     cospar: String(omm.OBJECT_ID || '—').trim(),
@@ -125,6 +140,10 @@ function buildMetadataEntry(omm, explicitCategory = null) {
     eccentricity: ecc,
     meanMotion,
     periodMin: 1440 / meanMotion,
+    meanAltKm,
+    perigeeKm,
+    bstar,
+    isDecaying,
     omm,
   };
 }
@@ -410,6 +429,28 @@ export function generateSeedCatalog(referenceDate = new Date()) {
   addWalkerShell({ prefix: 'QIANFAN', planes: 12, perPlane: 16, altKm: 1070, inc: 89.0, raanSpan: 180, raanOffset: 7.5, phaseStep: 17.0 });
   // Iridium NEXT (86.4 deg, 780 km): 6 x 11 = 66
   addWalkerShell({ prefix: 'IRIDIUM', planes: 6, perPlane: 11, altKm: 780, inc: 86.4, raanSpan: 189.6, phaseStep: 16.3, altSpread: 2 });
+
+  // Lowering / deorbiting LEO satellites (270–375 km, elevated atmospheric drag BSTAR)
+  for (let i = 0; i < 120; i++) {
+    const altKm = 272 + (i % 21) * 5;
+    const bstar = 0.0009 + ((380 - altKm) / 110) * 0.0038;
+    push(
+      makeOmmRecord({
+        name: `STARLINK-DEORBIT-${String(i + 1).padStart(3, '0')}`,
+        cospar: `2021-${String(10 + (i % 80)).padStart(3, '0')}A`,
+        norad: leoId++,
+        epochIso,
+        altKm,
+        inc: i % 3 === 0 ? 43.0 : 53.2,
+        raan: (i * 19.7) % 360,
+        argp: (i * 23.1) % 360,
+        ma: (i * 41.3) % 360,
+        ecc: 0.00045 + (i % 5) * 0.00025,
+        bstar,
+      }),
+      'leo'
+    );
+  }
 
   return entries;
 }

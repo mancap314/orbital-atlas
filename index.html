@@ -56,6 +56,23 @@
           <button class="chip" data-cat="gnss"><span class="dot dot-gnss"></span>GNSS / MEO <span class="chip-count" data-count="gnss">0</span></button>
           <button class="chip" data-cat="geo"><span class="dot dot-geo"></span>GEO <span class="chip-count" data-count="geo">0</span></button>
           <button class="chip" data-cat="science"><span class="dot dot-science"></span>Science / EO <span class="chip-count" data-count="science">0</span></button>
+          <button class="chip" data-cat="decaying" title="Low perigee (<385 km) or high atmospheric drag (BSTAR)"><span class="dot dot-decaying"></span>Decaying <span class="chip-count" data-count="decaying">0</span></button>
+        </div>
+
+        <div class="alt-filter">
+          <div class="alt-filter-header">
+            <span class="section-label">MAX ALTITUDE</span>
+            <span id="alt-filter-value" class="alt-val">All</span>
+          </div>
+          <input
+            id="alt-slider"
+            type="range"
+            min="0"
+            max="100"
+            step="1"
+            value="100"
+            aria-label="Maximum orbital altitude filter"
+          />
         </div>
 
         <div class="section-label">QUICK TARGETS</div>

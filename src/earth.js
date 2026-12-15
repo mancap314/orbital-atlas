@@ -114,13 +114,16 @@ function traceGeometry(ctx, geom, width, height) {
   }
 }
 
-function traceFeatureCollection(ctx, geo, width, height) {
-  ctx.beginPath();
+function buildPath(geo, width, height) {
+  const path = new Path2D();
   if (geo.type === 'FeatureCollection') {
-    for (const f of geo.features) traceGeometry(ctx, f.geometry, width, height);
+    for (const f of geo.features) traceGeometry(path, f.geometry, width, height);
+  } else if (geo.type === 'Feature') {
+    traceGeometry(path, geo.geometry, width, height);
   } else {
-    traceGeometry(ctx, geo.geometry, width, height);
+    traceGeometry(path, geo, width, height);
   }
+  return path;
 }
 
 function createEarthTextures() {
@@ -129,19 +132,10 @@ function createEarthTextures() {
 
   const landGeo = feature(landAtlas, landAtlas.objects.land);
   const borderLines = topoMesh(countriesAtlas, countriesAtlas.objects.countries, (a, b) => a !== b);
+  const landPath = buildPath(landGeo, width, height);
+  const borderPath = buildPath(borderLines, width, height);
 
-  // 1. Land mask canvas (white = land, black = ocean)
-  const maskCanvas = document.createElement('canvas');
-  maskCanvas.width = width;
-  maskCanvas.height = height;
-  const mCtx = maskCanvas.getContext('2d');
-  mCtx.fillStyle = '#000000';
-  mCtx.fillRect(0, 0, width, height);
-  mCtx.fillStyle = '#ffffff';
-  traceFeatureCollection(mCtx, landGeo, width, height);
-  mCtx.fill('evenodd');
-
-  // 2. High-contrast Day Albedo Texture (vivid oceans + crisp continental biomes)
+  // 1. High-contrast Day Albedo Texture (vivid oceans + crisp continental biomes)
   const dayCanvas = document.createElement('canvas');
   dayCanvas.width = width;
   dayCanvas.height = height;
@@ -157,28 +151,23 @@ function createEarthTextures() {
   dCtx.fillStyle = oceanGrad;
   dCtx.fillRect(0, 0, width, height);
 
-  // Shallow turquoise continental shelf glow hugging coastlines
-  dCtx.save();
-  dCtx.filter = 'blur(11px)';
-  dCtx.strokeStyle = 'rgba(56, 178, 212, 0.72)';
-  dCtx.lineWidth = 14;
-  traceFeatureCollection(dCtx, landGeo, width, height);
-  dCtx.stroke();
-  dCtx.restore();
-
-  // Inner bright coastal reef rim
-  dCtx.save();
-  dCtx.filter = 'blur(3px)';
-  dCtx.strokeStyle = 'rgba(84, 210, 232, 0.65)';
-  dCtx.lineWidth = 4;
-  traceFeatureCollection(dCtx, landGeo, width, height);
-  dCtx.stroke();
-  dCtx.restore();
+  // Fast layered turquoise continental shelf glow (avoids slow Canvas 2D software blur)
+  dCtx.lineJoin = 'round';
+  dCtx.lineCap = 'round';
+  const shelfLayers = [
+    [22, 'rgba(38, 148, 192, 0.16)'],
+    [13, 'rgba(56, 178, 212, 0.28)'],
+    [6, 'rgba(84, 210, 232, 0.42)'],
+  ];
+  for (const [lw, style] of shelfLayers) {
+    dCtx.lineWidth = lw;
+    dCtx.strokeStyle = style;
+    dCtx.stroke(landPath);
+  }
 
   // Clip strictly to continental land and paint lush, readable biomes
   dCtx.save();
-  traceFeatureCollection(dCtx, landGeo, width, height);
-  dCtx.clip('evenodd');
+  dCtx.clip(landPath, 'evenodd');
 
   const landGrad = dCtx.createLinearGradient(0, 0, 0, height);
   landGrad.addColorStop(0.0, '#edf4fa'); // Arctic ice
@@ -229,46 +218,18 @@ function createEarthTextures() {
     dCtx.restore();
   }
 
-  // Terrain relief & ocean abyssal texture micro-detail
-  const imgData = dCtx.getImageData(0, 0, width, height);
-  const data = imgData.data;
-  const maskData = mCtx.getImageData(0, 0, width, height).data;
-  for (let y = 0; y < height; y++) {
-    const ny = y / 38;
-    for (let x = 0; x < width; x++) {
-      const idx = (y * width + x) * 4;
-      if (maskData[idx] > 128) {
-        const n = fbm(x / 38, ny, 3);
-        const mod = 0.86 + n * 0.3;
-        data[idx] = Math.min(255, data[idx] * mod);
-        data[idx + 1] = Math.min(255, data[idx + 1] * mod);
-        data[idx + 2] = Math.min(255, data[idx + 2] * mod);
-      } else {
-        const n = valueNoise(x / 64, y / 64);
-        const mod = 0.88 + n * 0.24;
-        data[idx] = Math.min(255, data[idx] * mod);
-        data[idx + 1] = Math.min(255, data[idx + 1] * mod);
-        data[idx + 2] = Math.min(255, data[idx + 2] * mod);
-      }
-    }
-  }
-  dCtx.putImageData(imgData, 0, 0);
-
   // Crisp subtle country borders on land
   dCtx.strokeStyle = 'rgba(235, 245, 255, 0.26)';
   dCtx.lineWidth = 0.9;
-  dCtx.beginPath();
-  traceGeometry(dCtx, borderLines, width, height);
-  dCtx.stroke();
+  dCtx.stroke(borderPath);
   dCtx.restore();
 
   // Sharp coastline edge highlight so continents read cleanly at every zoom
   dCtx.strokeStyle = 'rgba(182, 232, 248, 0.52)';
   dCtx.lineWidth = 1.25;
-  traceFeatureCollection(dCtx, landGeo, width, height);
-  dCtx.stroke();
+  dCtx.stroke(landPath);
 
-  // 3. Night texture (readable dark continents vs deep ocean + glowing cities)
+  // 2. Night texture (readable dark continents vs deep ocean + glowing cities)
   const nightCanvas = document.createElement('canvas');
   nightCanvas.width = width;
   nightCanvas.height = height;
@@ -278,19 +239,16 @@ function createEarthTextures() {
 
   nCtx.save();
   nCtx.fillStyle = '#111f33';
-  traceFeatureCollection(nCtx, landGeo, width, height);
-  nCtx.fill('evenodd');
+  nCtx.fill(landPath, 'evenodd');
   nCtx.strokeStyle = 'rgba(104, 178, 224, 0.34)';
   nCtx.lineWidth = 1.1;
-  nCtx.stroke();
-  nCtx.clip('evenodd');
+  nCtx.stroke(landPath);
+  nCtx.clip(landPath, 'evenodd');
 
   // Faint country borders on night side
   nCtx.strokeStyle = 'rgba(120, 170, 210, 0.14)';
   nCtx.lineWidth = 0.7;
-  nCtx.beginPath();
-  traceGeometry(nCtx, borderLines, width, height);
-  nCtx.stroke();
+  nCtx.stroke(borderPath);
 
   for (const [lat, lon, intensity, radDeg] of CITY_CLUSTERS) {
     const [cx, cy] = lonLatToXY(lon, lat, width, height);
@@ -317,7 +275,7 @@ function createEarthTextures() {
   }
   nCtx.restore();
 
-  // 4. Specular mask (ocean = glossy, land = matte)
+  // 3. Specular mask (ocean = glossy, land = matte)
   const specCanvas = document.createElement('canvas');
   specCanvas.width = width;
   specCanvas.height = height;
@@ -325,40 +283,7 @@ function createEarthTextures() {
   sCtx.fillStyle = '#d8d8d8';
   sCtx.fillRect(0, 0, width, height);
   sCtx.fillStyle = '#101010';
-  traceFeatureCollection(sCtx, landGeo, width, height);
-  sCtx.fill('evenodd');
-
-  // 5. Light wispy procedural cloud layer (subtle enough never to obscure continents)
-  const cw = 1024;
-  const ch = 512;
-  const cloudCanvas = document.createElement('canvas');
-  cloudCanvas.width = cw;
-  cloudCanvas.height = ch;
-  const cCtx = cloudCanvas.getContext('2d');
-  const cloudImg = cCtx.createImageData(cw, ch);
-  const cData = cloudImg.data;
-  for (let y = 0; y < ch; y++) {
-    const v = y / ch;
-    const latBand = Math.abs(v - 0.5) * 2;
-    const bandBoost =
-      0.13 * Math.exp(-Math.pow((latBand - 0.05) / 0.13, 2)) +
-      0.15 * Math.exp(-Math.pow((latBand - 0.56) / 0.17, 2));
-    for (let x = 0; x < cw; x++) {
-      const angle = (x / cw) * Math.PI * 2;
-      const sx = Math.cos(angle) * 2.5 + 4.0;
-      const sz = Math.sin(angle) * 2.5 + 4.0;
-      const n1 = fbm(sx + v * 1.4, sz + v * 6.5, 4);
-      const n2 = fbm(sx * 2.1 - 3.0, v * 11.0 + sz * 1.7, 3);
-      const density = n1 * 0.65 + n2 * 0.35 + bandBoost;
-      const alpha = Math.max(0, Math.min(1, (density - 0.62) * 2.4));
-      const idx = (y * cw + x) * 4;
-      cData[idx] = 240;
-      cData[idx + 1] = 247;
-      cData[idx + 2] = 255;
-      cData[idx + 3] = Math.floor(alpha * 135);
-    }
-  }
-  cCtx.putImageData(cloudImg, 0, 0);
+  sCtx.fill(landPath, 'evenodd');
 
   const makeTex = (canvas, isColor = true) => {
     const tex = new THREE.CanvasTexture(canvas);
@@ -374,7 +299,6 @@ function createEarthTextures() {
     dayMap: makeTex(dayCanvas, true),
     nightMap: makeTex(nightCanvas, true),
     specMap: makeTex(specCanvas, false),
-    cloudMap: makeTex(cloudCanvas, true),
   };
 }
 
@@ -427,7 +351,7 @@ function createGraticule(radius) {
 
 export function createEarthSystem() {
   const earthGroup = new THREE.Group();
-  const { dayMap, nightMap, specMap, cloudMap } = createEarthTextures();
+  const { dayMap, nightMap, specMap } = createEarthTextures();
 
   const uniforms = {
     uDayMap: { value: dayMap },
@@ -441,10 +365,12 @@ export function createEarthSystem() {
     uniforms,
     vertexShader: /* glsl */ `
       varying vec2 vUv;
+      varying vec3 vLocalPos;
       varying vec3 vWorldNormal;
       varying vec3 vWorldPos;
       void main() {
         vUv = uv;
+        vLocalPos = position;
         vec4 worldPos = modelMatrix * vec4(position, 1.0);
         vWorldPos = worldPos.xyz;
         vWorldNormal = normalize(mat3(modelMatrix) * normal);
@@ -458,8 +384,39 @@ export function createEarthSystem() {
       uniform vec3 uSunDir;
       uniform float uUseSun;
       varying vec2 vUv;
+      varying vec3 vLocalPos;
       varying vec3 vWorldNormal;
       varying vec3 vWorldPos;
+
+      float hash3(vec3 p) {
+        p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3));
+        p *= 17.0;
+        return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+      }
+
+      float noise3(vec3 x) {
+        vec3 i = floor(x);
+        vec3 f = fract(x);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(mix(hash3(i + vec3(0,0,0)), hash3(i + vec3(1,0,0)), f.x),
+              mix(hash3(i + vec3(0,1,0)), hash3(i + vec3(1,1,0)), f.x), f.y),
+          mix(mix(hash3(i + vec3(0,0,1)), hash3(i + vec3(1,0,1)), f.x),
+              mix(hash3(i + vec3(0,1,1)), hash3(i + vec3(1,1,1)), f.x), f.y),
+          f.z
+        );
+      }
+
+      float fbm3(vec3 p) {
+        float v = 0.0;
+        float a = 0.5;
+        for (int i = 0; i < 3; i++) {
+          v += a * noise3(p);
+          p *= 2.05;
+          a *= 0.5;
+        }
+        return v;
+      }
 
       void main() {
         vec3 N = normalize(vWorldNormal);
@@ -469,6 +426,14 @@ export function createEarthSystem() {
         vec3 dayTex = texture2D(uDayMap, vUv).rgb;
         vec3 nightTex = texture2D(uNightMap, vUv).rgb;
         float oceanSpec = texture2D(uSpecMap, vUv).r;
+
+        // GPU procedural terrain relief & subtle ocean bathymetry micro-detail
+        vec3 sp = normalize(vLocalPos);
+        float isLand = 1.0 - smoothstep(0.35, 0.65, oceanSpec);
+        float landNoise = fbm3(sp * 16.0);
+        float oceanNoise = noise3(sp * 9.5);
+        float detailMod = mix(0.90 + oceanNoise * 0.20, 0.86 + landNoise * 0.28, isLand);
+        dayTex *= detailMod;
 
         float ndotl = dot(N, L);
         float dayFactor = mix(1.0, smoothstep(-0.14, 0.20, ndotl), uUseSun);
@@ -501,9 +466,8 @@ export function createEarthSystem() {
   const earthMesh = new THREE.Mesh(new THREE.SphereGeometry(1.0, 96, 64), earthMat);
   earthGroup.add(earthMesh);
 
-  // Subtle cloud layer
+  // Subtle GPU-procedural wispy cloud layer (zero startup CPU cost, seamless on sphere)
   const cloudUniforms = {
-    uCloudMap: { value: cloudMap },
     uSunDir: uniforms.uSunDir,
     uUseSun: uniforms.uUseSun,
   };
@@ -512,25 +476,65 @@ export function createEarthSystem() {
     transparent: true,
     depthWrite: false,
     vertexShader: /* glsl */ `
-      varying vec2 vUv;
+      varying vec3 vLocalPos;
       varying vec3 vWorldNormal;
       void main() {
-        vUv = uv;
+        vLocalPos = position;
         vWorldNormal = normalize(mat3(modelMatrix) * normal);
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }
     `,
     fragmentShader: /* glsl */ `
-      uniform sampler2D uCloudMap;
       uniform vec3 uSunDir;
       uniform float uUseSun;
-      varying vec2 vUv;
+      varying vec3 vLocalPos;
       varying vec3 vWorldNormal;
+
+      float hash3(vec3 p) {
+        p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3));
+        p *= 17.0;
+        return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+      }
+
+      float noise3(vec3 x) {
+        vec3 i = floor(x);
+        vec3 f = fract(x);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(mix(hash3(i + vec3(0,0,0)), hash3(i + vec3(1,0,0)), f.x),
+              mix(hash3(i + vec3(0,1,0)), hash3(i + vec3(1,1,0)), f.x), f.y),
+          mix(mix(hash3(i + vec3(0,0,1)), hash3(i + vec3(1,0,1)), f.x),
+              mix(hash3(i + vec3(0,1,1)), hash3(i + vec3(1,1,1)), f.x), f.y),
+          f.z
+        );
+      }
+
+      float fbm4(vec3 p) {
+        float v = 0.0;
+        float a = 0.5;
+        for (int i = 0; i < 4; i++) {
+          v += a * noise3(p);
+          p *= 2.03;
+          a *= 0.5;
+        }
+        return v;
+      }
+
       void main() {
-        vec4 c = texture2D(uCloudMap, vUv);
+        vec3 sp = normalize(vLocalPos);
+        float latBand = abs(sp.y);
+        float bandBoost =
+          0.11 * exp(-pow((latBand - 0.06) / 0.16, 2.0)) +
+          0.13 * exp(-pow((latBand - 0.62) / 0.20, 2.0));
+        float n1 = fbm4(sp * 3.4 + vec3(4.0, 2.0, 1.5));
+        float n2 = fbm4(sp * 7.2 - vec3(2.5, 1.0, 3.2));
+        float density = n1 * 0.65 + n2 * 0.35 + bandBoost;
+        float alpha = clamp((density - 0.60) * 2.3, 0.0, 1.0);
+        if (alpha < 0.01) discard;
+
         float ndotl = dot(normalize(vWorldNormal), normalize(uSunDir));
         float lit = mix(0.92, 0.18 + 0.82 * smoothstep(-0.18, 0.24, ndotl), uUseSun);
-        gl_FragColor = vec4(c.rgb * lit, c.a * 0.28);
+        gl_FragColor = vec4(vec3(0.94, 0.97, 1.0) * lit, alpha * 0.26);
       }
     `,
   });
