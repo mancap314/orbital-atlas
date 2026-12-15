@@ -73,6 +73,14 @@ function celestrakProxyPlugin() {
 export default defineConfig({
   base: './',
   plugins: [celestrakProxyPlugin()],
+  optimizeDeps: {
+    esbuildOptions: {
+      target: 'esnext',
+    },
+  },
+  build: {
+    target: 'esnext',
+  },
   worker: {
     format: 'es',
   },
