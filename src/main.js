@@ -948,6 +948,12 @@ renderer.domElement.addEventListener('pointerup', (e) => {
     return;
   }
 
+  // On mobile, tapping the 3D viewport while the menu is expanded folds the menu instead of pausing
+  if (isMobileViewport() && !topLeftPanel.classList.contains('collapsed')) {
+    topLeftPanel.classList.add('collapsed');
+    return;
+  }
+
   // Click anywhere else on the 3D viewport to toggle pause / resume
   state.paused = !state.paused;
   updateRateBadge();
@@ -981,11 +987,13 @@ stationPresetSelect.addEventListener('change', (e) => {
   if (STATION_PRESETS[key]) {
     setGroundStation(STATION_PRESETS[key], key);
     focusGroundStation(2.75);
+    if (isMobileViewport()) topLeftPanel.classList.add('collapsed');
   }
 });
 
 document.getElementById('btn-focus-station').addEventListener('click', () => {
   focusGroundStation(2.55);
+  if (isMobileViewport()) topLeftPanel.classList.add('collapsed');
 });
 
 // --- UI Event Bindings ---
@@ -1167,8 +1175,15 @@ const topLeftPanel = document.getElementById('hud-top-left');
 if (isMobileViewport()) {
   topLeftPanel.classList.add('collapsed');
 }
-document.getElementById('btn-toggle-sidebar').addEventListener('click', () => {
+topLeftPanel.querySelector('.brand-row').addEventListener('click', () => {
+  if (!isMobileViewport()) return;
   topLeftPanel.classList.toggle('collapsed');
+});
+topLeftPanel.querySelector('#sidebar-body').addEventListener('click', (e) => {
+  if (!isMobileViewport() || topLeftPanel.classList.contains('collapsed')) return;
+  // Keep open when interacting with search input, dropdowns, or display toggles
+  if (e.target.closest('input, select, label.toggle-row, .search-wrap')) return;
+  topLeftPanel.classList.add('collapsed');
 });
 
 // --- Catalog Loading & CelesTrak Sync ---

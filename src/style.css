@@ -746,6 +746,10 @@ body {
     gap: 0;
   }
 
+  #hud-top-left .brand-row {
+    cursor: pointer;
+  }
+
   #hud-top-left.collapsed .sidebar-body {
     display: none;
   }
