@@ -349,14 +349,19 @@ function createGraticule(radius) {
   return lines;
 }
 
-export function createEarthSystem() {
+export function createEarthSystem({ maxTextureSize = 4096 } = {}) {
   const earthGroup = new THREE.Group();
-  const { dayMap, nightMap, specMap } = createEarthTextures();
+  const fallback = createEarthTextures();
+  const dummyTex = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
+  dummyTex.needsUpdate = true;
 
   const uniforms = {
-    uDayMap: { value: dayMap },
-    uNightMap: { value: nightMap },
-    uSpecMap: { value: specMap },
+    uDayMap: { value: fallback.dayMap },
+    uNightMap: { value: fallback.nightMap },
+    uSpecMap: { value: fallback.specMap },
+    uBrcMap: { value: dummyTex },
+    uHasBrc: { value: 0.0 },
+    uBumpTexel: { value: new THREE.Vector2(1 / 2048, 1 / 1024) },
     uSunDir: { value: new THREE.Vector3(1, 0.2, 0.4).normalize() },
     uUseSun: { value: 1.0 },
   };
@@ -381,6 +386,9 @@ export function createEarthSystem() {
       uniform sampler2D uDayMap;
       uniform sampler2D uNightMap;
       uniform sampler2D uSpecMap;
+      uniform sampler2D uBrcMap;
+      uniform float uHasBrc;
+      uniform vec2 uBumpTexel;
       uniform vec3 uSunDir;
       uniform float uUseSun;
       varying vec2 vUv;
@@ -425,37 +433,58 @@ export function createEarthSystem() {
 
         vec3 dayTex = texture2D(uDayMap, vUv).rgb;
         vec3 nightTex = texture2D(uNightMap, vUv).rgb;
-        float oceanSpec = texture2D(uSpecMap, vUv).r;
+        float oceanSpec;
+        vec3 Nb = N;
 
-        // GPU procedural terrain relief & subtle ocean bathymetry micro-detail
-        vec3 sp = normalize(vLocalPos);
-        float isLand = 1.0 - smoothstep(0.35, 0.65, oceanSpec);
-        float landNoise = fbm3(sp * 16.0);
-        float oceanNoise = noise3(sp * 9.5);
-        float detailMod = mix(0.90 + oceanNoise * 0.20, 0.86 + landNoise * 0.28, isLand);
-        dayTex *= detailMod;
+        if (uHasBrc > 0.5) {
+          // Real NASA packed Bump (R) + Roughness/Land (G) + Clouds (B)
+          vec3 brc = texture2D(uBrcMap, vUv).rgb;
+          oceanSpec = 1.0 - smoothstep(0.22, 0.52, brc.g);
+
+          // Central-difference bump relief for crisp 3D mountain shading
+          float hL = texture2D(uBrcMap, vUv - vec2(uBumpTexel.x, 0.0)).r;
+          float hR = texture2D(uBrcMap, vUv + vec2(uBumpTexel.x, 0.0)).r;
+          float hD = texture2D(uBrcMap, vUv - vec2(0.0, uBumpTexel.y)).r;
+          float hU = texture2D(uBrcMap, vUv + vec2(0.0, uBumpTexel.y)).r;
+          vec3 upAxis = abs(N.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+          vec3 T = normalize(cross(upAxis, N));
+          vec3 B = normalize(cross(N, T));
+          float bumpScale = 6.2;
+          Nb = normalize(N + T * (hL - hR) * bumpScale + B * (hD - hU) * bumpScale);
+        } else {
+          // Instant procedural fallback while NASA textures stream in
+          oceanSpec = texture2D(uSpecMap, vUv).r;
+          vec3 sp = normalize(vLocalPos);
+          float isLand = 1.0 - smoothstep(0.35, 0.65, oceanSpec);
+          float landNoise = fbm3(sp * 16.0);
+          float oceanNoise = noise3(sp * 9.5);
+          dayTex *= mix(0.90 + oceanNoise * 0.20, 0.86 + landNoise * 0.28, isLand);
+        }
 
         float ndotl = dot(N, L);
+        float ndotlBump = dot(Nb, L);
         float dayFactor = mix(1.0, smoothstep(-0.14, 0.20, ndotl), uUseSun);
-        float diffuse = mix(1.0, pow(max(ndotl, 0.0), 0.52), uUseSun);
+        float diffuse = mix(1.0, pow(max(ndotlBump, 0.0), 0.56), uUseSun);
 
         // Soft warm twilight band right on the solar terminator
         float twilight = uUseSun * exp(-pow((ndotl + 0.02) / 0.10, 2.0));
-        vec3 twilightTint = vec3(0.88, 0.36, 0.14) * twilight * 0.20;
+        vec3 twilightTint = vec3(0.90, 0.36, 0.14) * twilight * 0.22;
 
         // Ocean sun glint
         vec3 H = normalize(L + V);
-        float spec = pow(max(dot(N, H), 0.0), 42.0) * oceanSpec * max(ndotl, 0.0) * 0.38 * uUseSun;
+        float spec = pow(max(dot(N, H), 0.0), 46.0) * oceanSpec * max(ndotl, 0.0) * 0.42 * uUseSun;
 
         // Subtle atmospheric Fresnel limb scattering (reduced on day side for crisp geography)
         float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.4);
-        vec3 rimColor = vec3(0.28, 0.64, 1.0) * fresnel * (0.24 + 0.32 * dayFactor);
+        vec3 rimColor = vec3(0.28, 0.64, 1.0) * fresnel * (0.24 + 0.34 * dayFactor);
 
-        // Compensate linear-sampled sRGB day texture so sunlit continents & oceans are vivid and clear
-        vec3 dayClear = pow(max(dayTex, vec3(0.0)), vec3(0.68));
-        vec3 dayLit = dayClear * (0.48 + 0.78 * diffuse) + vec3(0.88, 0.95, 1.0) * spec;
-        // Keep dark-side continents gently legible with subtle earthshine + warm city lights
-        vec3 nightLit = nightTex * 1.4 + dayTex * 0.14;
+        // Compensate linear-sampled sRGB textures so sunlit continents & night city lights pop cleanly
+        vec3 dayClear = pow(max(dayTex, vec3(0.0)), vec3(0.66));
+        vec3 dayLit = dayClear * (0.42 + 0.82 * diffuse) + vec3(0.90, 0.96, 1.0) * spec;
+
+        vec3 nightLit = uHasBrc > 0.5
+          ? pow(max(nightTex, vec3(0.0)), vec3(0.72)) * 1.45 + dayClear * 0.06
+          : nightTex * 1.4 + dayTex * 0.14;
 
         vec3 color = mix(nightLit, dayLit, dayFactor) + twilightTint + rimColor;
         gl_FragColor = vec4(color, 1.0);
@@ -466,8 +495,10 @@ export function createEarthSystem() {
   const earthMesh = new THREE.Mesh(new THREE.SphereGeometry(1.0, 96, 64), earthMat);
   earthGroup.add(earthMesh);
 
-  // Subtle GPU-procedural wispy cloud layer (zero startup CPU cost, seamless on sphere)
+  // Subtle cloud layer (upgrades to real NASA swirling clouds from BRC.b when loaded)
   const cloudUniforms = {
+    uBrcMap: uniforms.uBrcMap,
+    uHasBrc: uniforms.uHasBrc,
     uSunDir: uniforms.uSunDir,
     uUseSun: uniforms.uUseSun,
   };
@@ -476,17 +507,22 @@ export function createEarthSystem() {
     transparent: true,
     depthWrite: false,
     vertexShader: /* glsl */ `
+      varying vec2 vUv;
       varying vec3 vLocalPos;
       varying vec3 vWorldNormal;
       void main() {
+        vUv = uv;
         vLocalPos = position;
         vWorldNormal = normalize(mat3(modelMatrix) * normal);
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }
     `,
     fragmentShader: /* glsl */ `
+      uniform sampler2D uBrcMap;
+      uniform float uHasBrc;
       uniform vec3 uSunDir;
       uniform float uUseSun;
+      varying vec2 vUv;
       varying vec3 vLocalPos;
       varying vec3 vWorldNormal;
 
@@ -521,23 +557,73 @@ export function createEarthSystem() {
       }
 
       void main() {
-        vec3 sp = normalize(vLocalPos);
-        float latBand = abs(sp.y);
-        float bandBoost =
-          0.11 * exp(-pow((latBand - 0.06) / 0.16, 2.0)) +
-          0.13 * exp(-pow((latBand - 0.62) / 0.20, 2.0));
-        float n1 = fbm4(sp * 3.4 + vec3(4.0, 2.0, 1.5));
-        float n2 = fbm4(sp * 7.2 - vec3(2.5, 1.0, 3.2));
-        float density = n1 * 0.65 + n2 * 0.35 + bandBoost;
-        float alpha = clamp((density - 0.60) * 2.3, 0.0, 1.0);
+        float alpha;
+        if (uHasBrc > 0.5) {
+          float c = texture2D(uBrcMap, vUv).b;
+          alpha = smoothstep(0.16, 0.85, c) * 0.29;
+        } else {
+          vec3 sp = normalize(vLocalPos);
+          float latBand = abs(sp.y);
+          float bandBoost =
+            0.11 * exp(-pow((latBand - 0.06) / 0.16, 2.0)) +
+            0.13 * exp(-pow((latBand - 0.62) / 0.20, 2.0));
+          float n1 = fbm4(sp * 3.4 + vec3(4.0, 2.0, 1.5));
+          float n2 = fbm4(sp * 7.2 - vec3(2.5, 1.0, 3.2));
+          float density = n1 * 0.65 + n2 * 0.35 + bandBoost;
+          alpha = clamp((density - 0.60) * 2.3, 0.0, 1.0) * 0.24;
+        }
         if (alpha < 0.01) discard;
 
         float ndotl = dot(normalize(vWorldNormal), normalize(uSunDir));
-        float lit = mix(0.92, 0.18 + 0.82 * smoothstep(-0.18, 0.24, ndotl), uUseSun);
-        gl_FragColor = vec4(vec3(0.94, 0.97, 1.0) * lit, alpha * 0.26);
+        float lit = mix(0.92, 0.10 + 0.90 * smoothstep(-0.16, 0.24, ndotl), uUseSun);
+        gl_FragColor = vec4(vec3(0.95, 0.98, 1.0) * lit, alpha);
       }
     `,
   });
+
+  // Adaptive 2K (mobile / low-RAM) vs 4K (desktop) NASA Blue Marble / Black Marble / BRC loader
+  const isLowSpec =
+    window.innerWidth <= 760 ||
+    maxTextureSize < 4096 ||
+    (typeof navigator !== 'undefined' && navigator.deviceMemory && navigator.deviceMemory <= 4);
+  const tier = isLowSpec ? '2k' : '4k';
+  const loader = new THREE.TextureLoader();
+
+  const configureTex = (tex, isColor) => {
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.anisotropy = isLowSpec ? 4 : 8;
+    if (isColor) tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    return tex;
+  };
+
+  Promise.all([
+    loader.loadAsync(`./textures/earth-day-${tier}.webp`),
+    loader.loadAsync(`./textures/earth-night-${tier}.webp`),
+    loader.loadAsync(`./textures/earth-brc-${tier}.webp`),
+  ])
+    .then(([dayTex, nightTex, brcTex]) => {
+      configureTex(dayTex, true);
+      configureTex(nightTex, true);
+      configureTex(brcTex, false);
+
+      uniforms.uDayMap.value = dayTex;
+      uniforms.uNightMap.value = nightTex;
+      uniforms.uBrcMap.value = brcTex;
+      uniforms.uHasBrc.value = 1.0;
+      const w = brcTex.image?.width || (isLowSpec ? 2048 : 4096);
+      const h = brcTex.image?.height || (isLowSpec ? 1024 : 2048);
+      uniforms.uBumpTexel.value.set(1 / w, 1 / h);
+
+      fallback.dayMap.dispose();
+      fallback.nightMap.dispose();
+      fallback.specMap.dispose();
+      dummyTex.dispose();
+    })
+    .catch(() => {
+      // Offline or missing textures: seamlessly keep the procedural Earth fallback
+    });
   const cloudMesh = new THREE.Mesh(new THREE.SphereGeometry(1.007, 64, 48), cloudMat);
   earthGroup.add(cloudMesh);
 

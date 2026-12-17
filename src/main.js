@@ -106,7 +106,9 @@ controls.rotateSpeed = 0.55;
 controls.zoomSpeed = 0.9;
 
 // --- Earth, Atmosphere, Starfield, 3D Spacecraft Rig ---
-const earthSystem = createEarthSystem();
+const earthSystem = createEarthSystem({
+  maxTextureSize: renderer.capabilities.maxTextureSize,
+});
 scene.add(earthSystem.earthGroup);
 
 const starfield = createStarfield(4500, 160);
