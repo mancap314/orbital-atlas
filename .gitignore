@@ -1,6 +1,7 @@
 node_modules/
 dist/
 public/data/active.csv
+public/data/history.json
 public/orbital-atlas.zip
 assets/*.mp4
 assets/*.gif

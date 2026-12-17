@@ -9,6 +9,8 @@ import {
   parseCelesTrakCsv,
   fetchLiveCelesTrak,
   fetchStaticSnapshot,
+  fetchOrbitHistory,
+  applyOrbitHistory,
 } from './catalog.js';
 
 const KM_TO_SCENE = 1 / EARTH_RADIUS_KM;
@@ -204,6 +206,7 @@ function updateGroundStationGeometry(latDeg, lonDeg, satAltKm = 420, minElevDeg 
 // --- Application State ---
 const state = {
   catalog: [],
+  orbitHistory: null,
   activeCategory: 'all',
   maxAltKm: Infinity,
   frame: 'eci',
@@ -211,6 +214,7 @@ const state = {
   speed: 50,
   paused: false,
   selectedIndex: -1,
+  selectedNorad: null,
   selectedSatrec: null,
   hoveredIndex: -1,
   followSelected: false,
@@ -686,6 +690,97 @@ passListEl.addEventListener('click', (e) => {
   focusGroundStation(2.25);
 });
 
+const trendSectionEl = document.getElementById('trend-section');
+const trendRateEl = document.getElementById('trend-rate');
+const trendSparklineEl = document.getElementById('trend-sparkline');
+const trendMetaEl = document.getElementById('trend-meta');
+
+function renderOrbitTrend(sat) {
+  if (!sat || !sat.trend || sat.trend.points.length < 2) {
+    trendSectionEl.classList.add('hidden');
+    return;
+  }
+
+  const { kmPerDay, spanDays, deltaKm, firstPerigeeKm, lastPerigeeKm, deltaMeanMotion, points } = sat.trend;
+  const sign = kmPerDay > 0.005 ? '+' : '';
+  trendRateEl.textContent = `${sign}${kmPerDay.toFixed(2)} km/d`;
+  trendRateEl.className = 'trend-pill';
+  let stroke = '#8ea1b8';
+  if (kmPerDay <= -0.5) {
+    trendRateEl.classList.add('decaying');
+    stroke = '#fb923c';
+  } else if (kmPerDay >= 0.35) {
+    trendRateEl.classList.add('raising');
+    stroke = '#7dd3a8';
+  }
+
+  const w = 220;
+  const h = 34;
+  const padX = 4;
+  const padY = 5;
+  const tMin = points[0][0];
+  const tSpan = Math.max(points[points.length - 1][0] - tMin, 1);
+  let yMin = Infinity;
+  let yMax = -Infinity;
+  for (const p of points) {
+    if (p[1] < yMin) yMin = p[1];
+    if (p[1] > yMax) yMax = p[1];
+  }
+  const ySpan = Math.max(yMax - yMin, 0.5);
+
+  const coords = points.map((p) => {
+    const x = padX + ((p[0] - tMin) / tSpan) * (w - padX * 2);
+    const y = h - padY - ((p[1] - yMin) / ySpan) * (h - padY * 2);
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  });
+  const lastCoord = coords[coords.length - 1].split(',');
+  const areaCoords = `${padX},${h} ${coords.join(' ')} ${(w - padX).toFixed(1)},${h}`;
+
+  trendSparklineEl.innerHTML = `
+    <polygon points="${areaCoords}" fill="${stroke}" fill-opacity="0.14" />
+    <polyline points="${coords.join(' ')}" fill="none" stroke="${stroke}" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" />
+    <circle cx="${lastCoord[0]}" cy="${lastCoord[1]}" r="2.4" fill="${stroke}" />
+  `;
+
+  const dSign = deltaKm > 0 ? '+' : '';
+  const mmSign = deltaMeanMotion > 0 ? '+' : '';
+  trendMetaEl.textContent = `${firstPerigeeKm.toFixed(1)}→${lastPerigeeKm.toFixed(1)} km (${dSign}${deltaKm.toFixed(1)}) · ${spanDays.toFixed(1)}d · Δn ${mmSign}${deltaMeanMotion.toFixed(4)}`;
+  trendSectionEl.classList.remove('hidden');
+}
+
+function updateInspectorBadge(sat) {
+  const meta = CATEGORY_META[sat.category] || CATEGORY_META.leo;
+  if (sat.trend && sat.trend.kmPerDay <= -0.5) {
+    inspCategory.textContent = `${meta.label} · DECAYING (${sat.trend.kmPerDay.toFixed(1)} km/d)`;
+    inspCategory.style.color = '#fb923c';
+  } else if (sat.trend && sat.trend.kmPerDay >= 0.35) {
+    inspCategory.textContent = `${meta.label} · RAISING (+${sat.trend.kmPerDay.toFixed(1)} km/d)`;
+    inspCategory.style.color = '#7dd3a8';
+  } else if (sat.isDecaying) {
+    inspCategory.textContent = `${meta.label} · DECAYING (B* ${sat.bstar.toExponential(1)})`;
+    inspCategory.style.color = '#fb923c';
+  } else {
+    inspCategory.textContent = meta.label;
+    inspCategory.style.color = meta.hex;
+  }
+}
+
+function refreshSatelliteColors() {
+  if (!satPoints) return;
+  const colorAttr = satPoints.geometry.attributes.color;
+  const sizeAttr = satPoints.geometry.attributes.aSize;
+  const tmpColor = new THREE.Color();
+  for (let i = 0; i < state.catalog.length; i++) {
+    const sat = state.catalog[i];
+    const meta = CATEGORY_META[sat.category] || CATEGORY_META.leo;
+    tmpColor.setHex(sat.isDecaying ? 0xfb923c : meta.color);
+    colorAttr.setXYZ(i, tmpColor.r, tmpColor.g, tmpColor.b);
+    sizeAttr.setX(i, sat.isDecaying ? Math.max(meta.size, 1.15) : meta.size);
+  }
+  colorAttr.needsUpdate = true;
+  sizeAttr.needsUpdate = true;
+}
+
 // --- Category & Altitude Filtering ---
 function sliderToMaxAltKm(val) {
   if (val >= 100) return Infinity;
@@ -819,12 +914,14 @@ function selectSatellite(idx, { fly = false, inspect3D = false } = {}) {
 
   state.selectedIndex = idx;
   if (idx < 0 || idx >= state.catalog.length) {
+    state.selectedNorad = null;
     state.selectedSatrec = null;
     state.followSelected = false;
     state.inspect3D = false;
     syncFollowButtons();
     controls.minDistance = 1.12;
     inspectorEl.classList.add('hidden');
+    trendSectionEl.classList.add('hidden');
     orbitLine.visible = false;
     nadirLine.visible = false;
     nadirDot.visible = false;
@@ -845,16 +942,14 @@ function selectSatellite(idx, { fly = false, inspect3D = false } = {}) {
   if (satPoints) satPoints.geometry.attributes.aSelected.needsUpdate = true;
 
   const sat = state.catalog[idx];
+  state.selectedNorad = sat.norad;
   state.selectedSatrec = satellite.json2satrec(sat.omm);
   state.inspect3D = inspect3D;
   state.followSelected = inspect3D;
   syncFollowButtons();
 
-  const meta = CATEGORY_META[sat.category] || CATEGORY_META.leo;
-  inspCategory.textContent = sat.isDecaying
-    ? `${meta.label} · DECAYING (B* ${sat.bstar.toExponential(1)})`
-    : meta.label;
-  inspCategory.style.color = sat.isDecaying ? '#fb923c' : meta.hex;
+  updateInspectorBadge(sat);
+  renderOrbitTrend(sat);
   inspName.textContent = sat.name;
   inspMeta.textContent = `NORAD ${sat.norad} · COSPAR ${sat.cospar}`;
   inspectorEl.classList.remove('hidden');
@@ -875,8 +970,13 @@ function selectSatellite(idx, { fly = false, inspect3D = false } = {}) {
 }
 
 function selectByNorad(noradId, fly = true) {
+  if (noradId == null) return false;
   const idx = state.catalog.findIndex((s) => s.norad === noradId);
-  if (idx >= 0) selectSatellite(idx, { fly });
+  if (idx >= 0) {
+    selectSatellite(idx, { fly });
+    return true;
+  }
+  return false;
 }
 
 // --- Screen-Space Satellite Picking + Shift-Click Globe Placement ---
@@ -1255,6 +1355,10 @@ const dataStatusEl = document.getElementById('data-status');
 const btnSync = document.getElementById('btn-sync-celestrak');
 
 function loadCatalog(entries, statusLabel) {
+  if (state.orbitHistory) {
+    applyOrbitHistory(entries, state.orbitHistory);
+  }
+  const prevCat = state.activeCategory;
   state.catalog = entries;
   state.selectedIndex = -1;
   state.selectedSatrec = null;
@@ -1263,8 +1367,8 @@ function loadCatalog(entries, statusLabel) {
 
   buildSatellitePoints(entries);
   updateCategoryCounts();
-  applyCategoryFilter('all');
-  setActiveCategoryChip('all');
+  applyCategoryFilter(prevCat);
+  setActiveCategoryChip(prevCat);
   dataStatusEl.textContent = statusLabel;
 
   propagatorWorker.postMessage({
@@ -1277,10 +1381,22 @@ btnSync.addEventListener('click', async () => {
   btnSync.disabled = true;
   btnSync.textContent = 'Syncing...';
   dataStatusEl.textContent = 'Querying CelesTrak GP CSV...';
+  const prevNorad = state.selectedNorad;
+  const prevFollow = state.followSelected;
+  const prevInspect = state.inspect3D;
   try {
     const liveEntries = await fetchLiveCelesTrak('active');
     loadCatalog(liveEntries, `Live CelesTrak GP (${liveEntries.length.toLocaleString()} active)`);
-    selectByNorad(25544, false);
+    const kept = prevNorad != null && selectByNorad(prevNorad, false);
+    if (kept) {
+      state.followSelected = prevFollow;
+      state.inspect3D = prevInspect;
+      syncFollowButtons();
+    } else if (!isMobileViewport()) {
+      selectByNorad(25544, false);
+    } else {
+      selectSatellite(-1);
+    }
   } catch (err) {
     dataStatusEl.textContent = `CelesTrak offline (${err.message}) — 10k+ local SGP4 seed`;
   } finally {
@@ -1292,12 +1408,15 @@ btnSync.addEventListener('click', async () => {
 document.getElementById('csv-upload').addEventListener('change', async (e) => {
   const file = e.target.files?.[0];
   if (!file) return;
+  const prevNorad = state.selectedNorad;
   try {
     const text = await file.text();
     const parsed = parseCelesTrakCsv(text);
     if (parsed.length === 0) throw new Error('No valid GP rows found');
     loadCatalog(parsed, `Loaded ${file.name} (${parsed.length.toLocaleString()} objects)`);
-    selectSatellite(0, { fly: false });
+    if (prevNorad == null || !selectByNorad(prevNorad, false)) {
+      selectSatellite(0, { fly: false });
+    }
   } catch (err) {
     dataStatusEl.textContent = `CSV parse error: ${err.message}`;
   }
@@ -1320,12 +1439,29 @@ if (!isMobileViewport()) {
   selectByNorad(25544, false);
 }
 
+// Load rolling 7-day per-NORAD orbital decay history if published
+fetchOrbitHistory().then((history) => {
+  if (!history) return;
+  state.orbitHistory = history;
+  const matched = applyOrbitHistory(state.catalog, history);
+  if (matched > 0) {
+    refreshSatelliteColors();
+    updateCategoryCounts();
+    applyCategoryFilter(state.activeCategory);
+    if (state.selectedIndex >= 0) {
+      const sat = state.catalog[state.selectedIndex];
+      updateInspectorBadge(sat);
+      renderOrbitTrend(sat);
+    }
+  }
+});
+
 // On GitHub Pages, automatically load the scheduled CelesTrak GP CSV snapshot if present
 fetchStaticSnapshot().then((liveSnapshot) => {
   if (!liveSnapshot) return;
   const currentNorad =
-    state.selectedIndex >= 0
-      ? state.catalog[state.selectedIndex]?.norad
+    state.selectedNorad != null
+      ? state.selectedNorad
       : isMobileViewport()
         ? null
         : 25544;
@@ -1333,7 +1469,9 @@ fetchStaticSnapshot().then((liveSnapshot) => {
     liveSnapshot,
     `Live CelesTrak GP Snapshot (${liveSnapshot.length.toLocaleString()} active)`
   );
-  if (currentNorad) selectByNorad(currentNorad, false);
+  if (currentNorad != null && !selectByNorad(currentNorad, false)) {
+    selectSatellite(-1);
+  }
 });
 
 // --- Resize Handler ---

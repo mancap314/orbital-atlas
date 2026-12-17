@@ -543,6 +543,59 @@ body {
   grid-template-columns: 1.25fr 0.9fr 0.85fr;
 }
 
+/* Rolling perigee trend sparkline */
+.trend-section {
+  border-top: 1px solid var(--border);
+  padding-top: 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.trend-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.trend-pill {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.trend-pill.decaying {
+  background: rgba(251, 146, 60, 0.2);
+  color: var(--decaying);
+}
+
+.trend-pill.raising {
+  background: rgba(125, 211, 168, 0.2);
+  color: var(--geo);
+}
+
+.trend-sparkline {
+  width: 100%;
+  height: 34px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(186, 212, 238, 0.08);
+  border-radius: 5px;
+  display: block;
+}
+
+.trend-meta {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
 /* Ground-station pass predictions */
 .pass-section {
   border-top: 1px solid var(--border);

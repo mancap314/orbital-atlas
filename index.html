@@ -197,6 +197,16 @@
         <button id="btn-ground-track" class="action-btn secondary active">Orbit</button>
       </div>
 
+      <!-- Rolling 7-day perigee decay trend (shown when multi-epoch history is available) -->
+      <div id="trend-section" class="trend-section hidden">
+        <div class="trend-header">
+          <span class="section-label">PERIGEE TREND</span>
+          <span id="trend-rate" class="trend-pill">--</span>
+        </div>
+        <svg id="trend-sparkline" class="trend-sparkline" viewBox="0 0 220 34" preserveAspectRatio="none" aria-hidden="true"></svg>
+        <div id="trend-meta" class="trend-meta"></div>
+      </div>
+
       <!-- Ground station live look angles & upcoming passes -->
       <div class="pass-section">
         <div class="pass-header">

@@ -41,6 +41,13 @@ jobs:
             "https://celestrak.org/NORAD/elements/gp.php?GROUP=active&FORMAT=csv" \
             -o public/data/active.csv || echo "CelesTrak fetch skipped; app will use built-in SGP4 catalog."
 
+      - name: Update rolling 7-day orbital decay history
+        run: |
+          curl --fail --silent --max-time 20 \
+            "https://mancap314.github.io/orbital-atlas/data/history.json" \
+            -o public/data/history.json || echo "No previous history.json found; starting fresh."
+          node scripts/update-history.mjs public/data/active.csv public/data/history.json
+
       - name: Build static bundle
         run: npm run build
 
