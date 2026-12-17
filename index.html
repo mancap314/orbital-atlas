@@ -134,6 +134,16 @@
           </label>
         </div>
 
+        <button id="btn-toggle-conjunctions" class="action-btn secondary" title="Upcoming approximate close approaches (SGP4 screening)">
+          Close Approaches <span id="conj-count" class="chip-count" style="margin-left:5px">--</span>
+        </button>
+        <div id="conj-panel" class="conj-panel hidden">
+          <div id="conj-list" class="conj-list">
+            <div class="pass-empty">No screening data loaded yet.</div>
+          </div>
+          <div class="conj-note">SGP4 estimate (~1–5 km uncertainty), not collision probability.</div>
+        </div>
+
         <div class="data-actions">
           <button id="btn-sync-celestrak" class="action-btn" title="Fetch live GP CSV from CelesTrak">
             Sync CelesTrak

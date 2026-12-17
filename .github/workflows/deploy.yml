@@ -69,6 +69,10 @@ jobs:
             -o public/data/history.json || echo "No previous history.json found; starting fresh."
           node scripts/update-history.mjs public/data/active.csv public/data/history.json
 
+      - name: Screen upcoming 12-hour close approaches (SGP4 estimate)
+        run: |
+          node scripts/find-conjunctions.mjs public/data/active.csv public/data/debris.csv public/data/conjunctions.json
+
       - name: Build static bundle
         run: npm run build
 

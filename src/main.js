@@ -12,6 +12,7 @@ import {
   fetchOrbitHistory,
   applyOrbitHistory,
   fetchDebrisCatalog,
+  fetchConjunctions,
 } from './catalog.js';
 
 const KM_TO_SCENE = 1 / EARTH_RADIUS_KM;
@@ -212,6 +213,8 @@ const state = {
   showDebris: false,
   baseStatusLabel: '',
   orbitHistory: null,
+  conjunctionsData: null,
+  activeConjunction: null,
   activeCategory: 'all',
   maxAltKm: Infinity,
   frame: 'eci',
@@ -413,6 +416,96 @@ const nadirDot = new THREE.Mesh(
 );
 nadirDot.visible = false;
 scene.add(nadirDot);
+
+// --- Active Conjunction (Close Approach) 3D Overlay ---
+const conjLineGeo = new THREE.BufferGeometry();
+const conjLine = new THREE.Line(
+  conjLineGeo,
+  new THREE.LineBasicMaterial({ color: 0xfb7185, transparent: true, opacity: 0.95, depthWrite: false })
+);
+conjLine.visible = false;
+scene.add(conjLine);
+
+const conjOrbitGeoB = new THREE.BufferGeometry();
+const conjOrbitB = new THREE.Line(
+  conjOrbitGeoB,
+  new THREE.LineBasicMaterial({ color: 0xc084fc, transparent: true, opacity: 0.75, depthWrite: false })
+);
+conjOrbitB.visible = false;
+scene.add(conjOrbitB);
+
+const conjMarkerB = new THREE.Mesh(
+  new THREE.SphereGeometry(0.012, 14, 14),
+  new THREE.MeshBasicMaterial({ color: 0xc084fc })
+);
+conjMarkerB.visible = false;
+scene.add(conjMarkerB);
+const _conjPosB = new THREE.Vector3();
+
+function clearActiveConjunction() {
+  state.activeConjunction = null;
+  conjLine.visible = false;
+  conjOrbitB.visible = false;
+  conjMarkerB.visible = false;
+}
+
+function rebuildPartnerOrbit(simDate) {
+  const ac = state.activeConjunction;
+  if (!ac?.satrecB) {
+    conjOrbitB.visible = false;
+    return;
+  }
+  const periodMin = Math.min(Math.max(ac.satB.periodMin || 95, 85), 1440);
+  const samples = 180;
+  const positions = new Float32Array((samples + 1) * 3);
+  const tmpVec = new THREE.Vector3();
+  const startOffsetMs = -periodMin * 0.25 * 60000;
+  const totalSpanMs = periodMin * 60000;
+  let validCount = 0;
+
+  for (let i = 0; i <= samples; i++) {
+    const t = new Date(simDate.getTime() + startOffsetMs + (i / samples) * totalSpanMs);
+    const pv = satellite.propagate(ac.satrecB, t);
+    if (!pv?.position) continue;
+    const posKm = state.frame === 'ecef' ? satellite.eciToEcf(pv.position, satellite.gstime(t)) : pv.position;
+    kmToScene(posKm, tmpVec);
+    positions[validCount * 3] = tmpVec.x;
+    positions[validCount * 3 + 1] = tmpVec.y;
+    positions[validCount * 3 + 2] = tmpVec.z;
+    validCount++;
+  }
+  if (validCount < 2) {
+    conjOrbitB.visible = false;
+    return;
+  }
+  conjOrbitGeoB.setAttribute('position', new THREE.BufferAttribute(positions.subarray(0, validCount * 3), 3));
+  conjOrbitGeoB.setDrawRange(0, validCount);
+  conjOrbitGeoB.computeBoundingSphere();
+  conjOrbitB.visible = true;
+}
+
+function updateActiveConjunctionVisuals(simDate) {
+  const ac = state.activeConjunction;
+  if (!ac?.satrecB || state.selectedIndex < 0 || !state.selectedSatrec) {
+    conjLine.visible = false;
+    conjMarkerB.visible = false;
+    return;
+  }
+  const pvB = satellite.propagate(ac.satrecB, simDate);
+  if (!pvB?.position) {
+    conjLine.visible = false;
+    conjMarkerB.visible = false;
+    return;
+  }
+  const posKmB = state.frame === 'ecef' ? satellite.eciToEcf(pvB.position, satellite.gstime(simDate)) : pvB.position;
+  kmToScene(posKmB, _conjPosB);
+  conjMarkerB.position.copy(_conjPosB);
+  const scale = THREE.MathUtils.clamp(camera.position.distanceTo(_conjPosB) * 0.04, 0.2, 1.0);
+  conjMarkerB.scale.setScalar(scale);
+  conjMarkerB.visible = true;
+  conjLineGeo.setFromPoints([_selPos, _conjPosB]);
+  conjLine.visible = true;
+}
 
 let lastOrbitRebuildMs = 0;
 
@@ -921,6 +1014,7 @@ function selectSatellite(idx, { fly = false, inspect3D = false } = {}) {
 
   state.selectedIndex = idx;
   if (idx < 0 || idx >= state.catalog.length) {
+    clearActiveConjunction();
     state.selectedNorad = null;
     state.selectedSatrec = null;
     state.followSelected = false;
@@ -949,6 +1043,9 @@ function selectSatellite(idx, { fly = false, inspect3D = false } = {}) {
   if (satPoints) satPoints.geometry.attributes.aSelected.needsUpdate = true;
 
   const sat = state.catalog[idx];
+  if (state.activeConjunction && state.activeConjunction.conj.noradA !== sat.norad) {
+    clearActiveConjunction();
+  }
   state.selectedNorad = sat.norad;
   state.selectedSatrec = satellite.json2satrec(sat.omm);
   state.inspect3D = inspect3D;
@@ -1247,6 +1344,8 @@ document.getElementById('frame-select').addEventListener('change', (e) => {
   updateEarthAndSun(simDate);
   updateSelectedSatelliteRealtime(simDate);
   rebuildOrbitTrajectory(simDate);
+  rebuildPartnerOrbit(simDate);
+  updateActiveConjunctionVisuals(simDate);
   requestWorkerPropagate();
 });
 
@@ -1297,6 +1396,97 @@ toggleDebrisEl.addEventListener('change', async (e) => {
   } else if (prevNorad != null) {
     selectSatellite(-1);
   }
+});
+
+// --- Close Approaches (Pre-computed SGP4 Conjunctions) ---
+const btnToggleConj = document.getElementById('btn-toggle-conjunctions');
+const conjPanelEl = document.getElementById('conj-panel');
+const conjListEl = document.getElementById('conj-list');
+const conjCountEl = document.getElementById('conj-count');
+
+function renderConjunctionList(data) {
+  const list = data?.conjunctions || [];
+  conjCountEl.textContent = list.length.toLocaleString();
+  if (list.length === 0) {
+    conjListEl.innerHTML = `<div class="pass-empty">No close approaches &lt;15 km in the next ${data?.windowHours || 12}h.</div>`;
+    return;
+  }
+  conjListEl.innerHTML = list
+    .map((c, i) => {
+      const tcaStr = new Date(c.tcaMs).toISOString().slice(11, 16) + ' UTC';
+      const tight = c.missKm < 2.0 ? ' tight' : '';
+      return `
+        <div class="conj-card">
+          <div class="conj-info">
+            <span class="conj-pair" title="${c.nameA} ↔ ${c.nameB}">${c.nameA} ↔ ${c.nameB}</span>
+            <span class="conj-meta"><span class="conj-miss${tight}">${c.missKm.toFixed(2)} km</span> · ${c.relVelKmS.toFixed(1)} km/s · ${tcaStr}</span>
+          </div>
+          <button class="pass-jump-btn conj-jump-btn" data-conj-idx="${i}" title="Jump to Time of Closest Approach">Jump</button>
+        </div>`;
+    })
+    .join('');
+}
+
+btnToggleConj.addEventListener('click', () => {
+  const opening = conjPanelEl.classList.contains('hidden');
+  conjPanelEl.classList.toggle('hidden');
+  btnToggleConj.classList.toggle('active', opening);
+});
+
+conjListEl.addEventListener('click', async (e) => {
+  const btn = e.target.closest('.conj-jump-btn');
+  if (!btn) return;
+  const conj = state.conjunctionsData?.conjunctions?.[Number(btn.dataset.conjIdx)];
+  if (!conj) return;
+
+  // If partner is debris and debris isn't loaded yet, enable it automatically
+  if (conj.debrisB && !state.showDebris) {
+    toggleDebrisEl.checked = true;
+    toggleDebrisEl.dispatchEvent(new Event('change'));
+    // Wait briefly until debris catalog finishes loading if needed
+    for (let i = 0; i < 40 && !state.debrisCatalog; i++) {
+      await new Promise((r) => setTimeout(r, 150));
+    }
+  }
+
+  state.simTimeMs = conj.tcaMs;
+  state.speed = 1;
+  state.paused = false;
+  document.querySelectorAll('.speed-btn').forEach((b) => b.classList.toggle('active', b.dataset.speed === '1'));
+  updateRateBadge();
+
+  if (state.activeCategory !== 'all') {
+    setActiveCategoryChip('all');
+  }
+  if (!selectByNorad(conj.noradA, false)) return;
+
+  const satB = state.catalog.find((s) => s.norad === conj.noradB);
+  const satrecB = satB ? satellite.json2satrec(satB.omm) : null;
+  state.activeConjunction = satrecB ? { conj, satB, satrecB } : null;
+
+  const simDate = new Date(state.simTimeMs);
+  updateEarthAndSun(simDate);
+  updateSelectedSatelliteRealtime(simDate);
+  rebuildOrbitTrajectory(simDate);
+  rebuildPartnerOrbit(simDate);
+  updateActiveConjunctionVisuals(simDate);
+  requestWorkerPropagate();
+
+  // Fly camera to an angled view showing both intersecting orbits and the encounter
+  const mid = _selPos.clone();
+  if (conjMarkerB.visible) mid.lerp(_conjPosB, 0.5);
+  const dir = mid.clone().normalize();
+  const side = new THREE.Vector3(0, 1, 0).cross(dir);
+  if (side.lengthSq() < 0.01) side.set(1, 0, 0);
+  side.normalize();
+  const camPos = dir.clone().multiplyScalar(mid.length() + 0.55).addScaledVector(side, 0.42).add(new THREE.Vector3(0, 0.22, 0));
+  controls.minDistance = 0.08;
+  state.followSelected = false;
+  state.inspect3D = false;
+  syncFollowButtons();
+  startCameraFly(camPos, mid, 900);
+
+  if (isMobileViewport()) topLeftPanel.classList.add('collapsed');
 });
 
 // Time controls
@@ -1356,8 +1546,8 @@ topLeftPanel.querySelector('.brand-row').addEventListener('click', () => {
 });
 topLeftPanel.querySelector('#sidebar-body').addEventListener('click', (e) => {
   if (!isMobileViewport() || topLeftPanel.classList.contains('collapsed')) return;
-  // Keep open when interacting with search input, dropdowns, or display toggles
-  if (e.target.closest('input, select, label.toggle-row, .search-wrap')) return;
+  // Keep open when interacting with search input, dropdowns, display toggles, or the Close Approaches list toggle
+  if (e.target.closest('input, select, label.toggle-row, .search-wrap, #btn-toggle-conjunctions, #conj-panel')) return;
   topLeftPanel.classList.add('collapsed');
 });
 
@@ -1497,6 +1687,16 @@ if (!isMobileViewport()) {
   selectByNorad(25544, false);
 }
 
+// Load pre-computed upcoming close approaches (approximate SGP4 screening)
+fetchConjunctions().then((data) => {
+  if (!data) {
+    conjCountEl.textContent = '0';
+    return;
+  }
+  state.conjunctionsData = data;
+  renderConjunctionList(data);
+});
+
 // Load rolling 7-day per-NORAD orbital decay history if published
 fetchOrbitHistory().then((history) => {
   if (!history) return;
@@ -1564,6 +1764,7 @@ function animate(nowMs) {
   const simDate = new Date(state.simTimeMs);
   updateEarthAndSun(simDate);
   updateSelectedSatelliteRealtime(simDate);
+  if (state.activeConjunction) updateActiveConjunctionVisuals(simDate);
   simUtcEl.textContent = formatUtc(simDate);
 
   // Dispatch Web Worker batch propagation (~20-30 Hz, non-blocking)

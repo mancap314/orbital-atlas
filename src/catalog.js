@@ -754,3 +754,21 @@ export async function fetchDebrisCatalog() {
   if (merged.length > 0) return { entries: merged, source: 'live' };
   return { entries: generateDebrisSeedCatalog(), source: 'seed' };
 }
+
+/**
+ * Fetches pre-computed upcoming close approaches (approximate SGP4 screening)
+ * generated every 4 hours by GitHub Actions.
+ */
+export async function fetchConjunctions() {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    const res = await fetch('./data/conjunctions.json', { signal: controller.signal });
+    clearTimeout(timer);
+    if (!res.ok) return null;
+    const data = await res.json();
+    return data && Array.isArray(data.conjunctions) ? data : null;
+  } catch {
+    return null;
+  }
+}

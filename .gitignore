@@ -3,6 +3,7 @@ dist/
 public/data/active.csv
 public/data/debris.csv
 public/data/history.json
+public/data/conjunctions.json
 public/orbital-atlas.zip
 assets/*.mp4
 assets/*.gif
