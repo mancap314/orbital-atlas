@@ -6,6 +6,7 @@ export const CATEGORY_META = {
   gnss: { label: 'GNSS / MEO', color: 0xf2c14e, hex: '#f2c14e', size: 1.45 },
   geo: { label: 'GEO Belt', color: 0x7dd3a8, hex: '#7dd3a8', size: 1.4 },
   science: { label: 'Science & EO', color: 0xe6edf5, hex: '#e6edf5', size: 1.25 },
+  debris: { label: 'Debris', color: 0xb08a94, hex: '#b08a94', size: 0.62 },
 };
 
 const MU_EARTH = 398600.4418;
@@ -23,6 +24,7 @@ function meanMotionToSemiMajorAxisKm(meanMotion) {
 }
 
 export function isDecayingOrbit({ category, perigeeKm, meanAltKm, bstar }) {
+  if (category === 'debris') return false;
   if (category === 'stations') return perigeeKm < 340;
   return perigeeKm < 385 || (meanAltKm < 430 && Math.abs(bstar) >= 0.0006);
 }
@@ -458,7 +460,7 @@ export function generateSeedCatalog(referenceDate = new Date()) {
 /**
  * Parses an official CelesTrak GP CSV file (FORMAT=csv) into catalog metadata + OMM records.
  */
-export function parseCelesTrakCsv(csvText, maxCount = 15000) {
+export function parseCelesTrakCsv(csvText, maxCount = 15000, explicitCategory = null) {
   const lines = csvText.split(/\r?\n/).filter((l) => l.trim().length > 0);
   if (lines.length < 2) return [];
 
@@ -471,10 +473,17 @@ export function parseCelesTrakCsv(csvText, maxCount = 15000) {
   }
 
   const entries = [];
+  const seenNorad = new Set();
   const limit = Math.min(lines.length, maxCount + 1);
   for (let i = 1; i < limit; i++) {
     const cols = lines[i].split(',').map((c) => c.trim().replace(/^"|"$/g, ''));
     if (cols.length < headers.length) continue;
+
+    const noradId = parseInt(cols[idx.NORAD_CAT_ID], 10);
+    if (Number.isFinite(noradId)) {
+      if (seenNorad.has(noradId)) continue;
+      seenNorad.add(noradId);
+    }
 
     const omm = {
       OBJECT_NAME: cols[idx.OBJECT_NAME],
@@ -488,7 +497,7 @@ export function parseCelesTrakCsv(csvText, maxCount = 15000) {
       MEAN_ANOMALY: parseFloat(cols[idx.MEAN_ANOMALY]),
       EPHEMERIS_TYPE: idx.EPHEMERIS_TYPE !== undefined ? parseInt(cols[idx.EPHEMERIS_TYPE], 10) || 0 : 0,
       CLASSIFICATION_TYPE: idx.CLASSIFICATION_TYPE !== undefined ? cols[idx.CLASSIFICATION_TYPE] || 'U' : 'U',
-      NORAD_CAT_ID: parseInt(cols[idx.NORAD_CAT_ID], 10),
+      NORAD_CAT_ID: noradId,
       ELEMENT_SET_NO: idx.ELEMENT_SET_NO !== undefined ? parseInt(cols[idx.ELEMENT_SET_NO], 10) || 999 : 999,
       REV_AT_EPOCH: idx.REV_AT_EPOCH !== undefined ? parseInt(cols[idx.REV_AT_EPOCH], 10) || 0 : 0,
       BSTAR: idx.BSTAR !== undefined ? parseFloat(cols[idx.BSTAR]) || 0 : 0,
@@ -496,8 +505,11 @@ export function parseCelesTrakCsv(csvText, maxCount = 15000) {
       MEAN_MOTION_DDOT: idx.MEAN_MOTION_DDOT !== undefined ? parseFloat(cols[idx.MEAN_MOTION_DDOT]) || 0 : 0,
     };
 
-    const entry = buildMetadataEntry(omm);
-    if (entry) entries.push(entry);
+    const entry = buildMetadataEntry(omm, explicitCategory);
+    if (entry) {
+      if (explicitCategory === 'debris') entry.isDebris = true;
+      entries.push(entry);
+    }
   }
   return entries;
 }
@@ -635,4 +647,110 @@ export function applyOrbitHistory(catalog, history) {
     }
   }
   return matched;
+}
+
+const DEBRIS_GROUPS = [
+  'fengyun-1c-debris',
+  'cosmos-2251-debris',
+  'iridium-33-debris',
+  'cosmos-1408-debris',
+];
+
+/**
+ * Generates a lightweight offline fallback representing the 4 major tracked
+ * LEO fragmentation debris clouds if CelesTrak debris snapshots are unavailable.
+ */
+export function generateDebrisSeedCatalog(referenceDate = new Date()) {
+  const epochIso = referenceDate.toISOString().replace('Z', '000');
+  const clouds = [
+    { prefix: 'FENGYUN 1C DEB', cospar: '1999-025', count: 1400, altKm: 850, altSpread: 260, inc: 98.9, incSpread: 2.2, startId: 90001 },
+    { prefix: 'COSMOS 2251 DEB', cospar: '1993-036', count: 650, altKm: 790, altSpread: 220, inc: 74.0, incSpread: 1.8, startId: 92001 },
+    { prefix: 'IRIDIUM 33 DEB', cospar: '1997-051', count: 220, altKm: 780, altSpread: 140, inc: 86.4, incSpread: 1.2, startId: 93001 },
+    { prefix: 'COSMOS 1408 DEB', cospar: '1982-092', count: 180, altKm: 490, altSpread: 120, inc: 82.6, incSpread: 1.0, startId: 94001 },
+  ];
+  const entries = [];
+  for (const c of clouds) {
+    for (let i = 0; i < c.count; i++) {
+      const s1 = Math.sin((i + 1) * 12.9898) * 43758.5453;
+      const r1 = s1 - Math.floor(s1) - 0.5;
+      const s2 = Math.sin((i + 1) * 78.233) * 43758.5453;
+      const r2 = s2 - Math.floor(s2) - 0.5;
+      const altKm = Math.max(300, c.altKm + r1 * c.altSpread);
+      const omm = makeOmmRecord({
+        name: `${c.prefix}`,
+        cospar: `${c.cospar}${String.fromCharCode(65 + (i % 26))}`,
+        norad: c.startId + i,
+        epochIso,
+        altKm,
+        inc: c.inc + r2 * c.incSpread,
+        raan: (i * 137.508) % 360,
+        argp: (i * 53.7) % 360,
+        ma: (i * 97.3) % 360,
+        ecc: Math.abs(r1) * 0.04,
+        bstar: 0.00025 + Math.abs(r2) * 0.0012,
+      });
+      const entry = buildMetadataEntry(omm, 'debris');
+      if (entry) {
+        entry.isDebris = true;
+        entries.push(entry);
+      }
+    }
+  }
+  return entries;
+}
+
+/**
+ * Lazily fetches CelesTrak fragmentation debris clouds (only called when user
+ * enables "Show Debris"). Tries the static GitHub Pages snapshot first, then
+ * local Vite dev proxy, then direct CelesTrak, with offline fallback.
+ */
+export async function fetchDebrisCatalog() {
+  // 1. Static merged snapshot built by GitHub Actions
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 7000);
+    const res = await fetch('./data/debris.csv', { signal: controller.signal });
+    clearTimeout(timer);
+    if (res.ok) {
+      const csv = await res.text();
+      const entries = parseCelesTrakCsv(csv, 12000, 'debris');
+      if (entries.length > 0) return { entries, source: 'snapshot' };
+    }
+  } catch {
+    // fall through
+  }
+
+  // 2. Local dev proxy or direct CelesTrak (parallel)
+  const merged = [];
+  const seen = new Set();
+  await Promise.all(
+    DEBRIS_GROUPS.map(async (grp) => {
+      for (const url of [
+        `/api/celestrak?group=${encodeURIComponent(grp)}`,
+        `https://celestrak.org/NORAD/elements/gp.php?GROUP=${encodeURIComponent(grp)}&FORMAT=csv`,
+      ]) {
+        try {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 7000);
+          const res = await fetch(url, { signal: controller.signal });
+          clearTimeout(timer);
+          if (!res.ok) continue;
+          const csv = await res.text();
+          const parsed = parseCelesTrakCsv(csv, 6000, 'debris');
+          for (const e of parsed) {
+            if (!seen.has(e.norad)) {
+              seen.add(e.norad);
+              merged.push(e);
+            }
+          }
+          break;
+        } catch {
+          // try next endpoint
+        }
+      }
+    })
+  );
+
+  if (merged.length > 0) return { entries: merged, source: 'live' };
+  return { entries: generateDebrisSeedCatalog(), source: 'seed' };
 }

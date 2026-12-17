@@ -41,6 +41,27 @@ jobs:
             "https://celestrak.org/NORAD/elements/gp.php?GROUP=active&FORMAT=csv" \
             -o public/data/active.csv || echo "CelesTrak fetch skipped; app will use built-in SGP4 catalog."
 
+      - name: Fetch CelesTrak fragmentation debris clouds (optional lazy layer)
+        run: |
+          rm -f public/data/debris.csv
+          for grp in fengyun-1c-debris cosmos-2251-debris iridium-33-debris cosmos-1408-debris; do
+            tmp="public/data/${grp}.csv"
+            if curl --fail --silent --max-time 25 \
+              -A "OrbitalAtlasGitHubPages/1.0" \
+              "https://celestrak.org/NORAD/elements/gp.php?GROUP=${grp}&FORMAT=csv" \
+              -o "$tmp"; then
+              if [ ! -f public/data/debris.csv ]; then
+                cat "$tmp" > public/data/debris.csv
+              else
+                tail -n +2 "$tmp" >> public/data/debris.csv
+              fi
+              rm -f "$tmp"
+            else
+              echo "Skipped debris group: ${grp}"
+              rm -f "$tmp"
+            fi
+          done
+
       - name: Update rolling 7-day orbital decay history
         run: |
           curl --fail --silent --max-time 20 \

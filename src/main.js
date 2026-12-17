@@ -11,6 +11,7 @@ import {
   fetchStaticSnapshot,
   fetchOrbitHistory,
   applyOrbitHistory,
+  fetchDebrisCatalog,
 } from './catalog.js';
 
 const KM_TO_SCENE = 1 / EARTH_RADIUS_KM;
@@ -206,6 +207,10 @@ function updateGroundStationGeometry(latDeg, lonDeg, satAltKm = 420, minElevDeg 
 // --- Application State ---
 const state = {
   catalog: [],
+  activeCatalog: [],
+  debrisCatalog: null,
+  showDebris: false,
+  baseStatusLabel: '',
   orbitHistory: null,
   activeCategory: 'all',
   maxAltKm: Infinity,
@@ -303,11 +308,12 @@ function buildSatellitePoints(catalog) {
   for (let i = 0; i < n; i++) {
     const sat = catalog[i];
     const meta = CATEGORY_META[sat.category] || CATEGORY_META.leo;
-    tmpColor.setHex(sat.isDecaying ? 0xfb923c : meta.color);
+    const hex = sat.isDebris ? 0xb08a94 : sat.isDecaying ? 0xfb923c : meta.color;
+    tmpColor.setHex(hex);
     colors[i * 3] = tmpColor.r;
     colors[i * 3 + 1] = tmpColor.g;
     colors[i * 3 + 2] = tmpColor.b;
-    sizes[i] = sat.isDecaying ? Math.max(meta.size, 1.15) : meta.size;
+    sizes[i] = sat.isDebris ? meta.size : sat.isDecaying ? Math.max(meta.size, 1.15) : meta.size;
     satVisibility[i] = 1.0;
     satSelectedAttr[i] = 0.0;
   }
@@ -773,9 +779,10 @@ function refreshSatelliteColors() {
   for (let i = 0; i < state.catalog.length; i++) {
     const sat = state.catalog[i];
     const meta = CATEGORY_META[sat.category] || CATEGORY_META.leo;
-    tmpColor.setHex(sat.isDecaying ? 0xfb923c : meta.color);
+    const hex = sat.isDebris ? 0xb08a94 : sat.isDecaying ? 0xfb923c : meta.color;
+    tmpColor.setHex(hex);
     colorAttr.setXYZ(i, tmpColor.r, tmpColor.g, tmpColor.b);
-    sizeAttr.setX(i, sat.isDecaying ? Math.max(meta.size, 1.15) : meta.size);
+    sizeAttr.setX(i, sat.isDebris ? meta.size : sat.isDecaying ? Math.max(meta.size, 1.15) : meta.size);
   }
   colorAttr.needsUpdate = true;
   sizeAttr.needsUpdate = true;
@@ -809,7 +816,7 @@ function applyCategoryFilter(cat = state.activeCategory) {
 }
 
 function updateCategoryCounts() {
-  const counts = { all: state.catalog.length, stations: 0, leo: 0, gnss: 0, geo: 0, science: 0, decaying: 0 };
+  const counts = { all: state.catalog.length, stations: 0, leo: 0, gnss: 0, geo: 0, science: 0, decaying: 0, debris: 0 };
   for (const s of state.catalog) {
     if (counts[s.category] !== undefined) counts[s.category]++;
     if (s.isDecaying) counts.decaying++;
@@ -1255,6 +1262,43 @@ document.getElementById('toggle-grid').addEventListener('change', (e) => {
   earthSystem.setGraticuleVisible(e.target.checked);
 });
 
+const toggleDebrisEl = document.getElementById('toggle-debris');
+const chipDebrisEl = document.getElementById('chip-debris');
+toggleDebrisEl.addEventListener('change', async (e) => {
+  const enabled = e.target.checked;
+  state.showDebris = enabled;
+
+  if (enabled && !state.debrisCatalog) {
+    toggleDebrisEl.disabled = true;
+    dataStatusEl.textContent = 'Loading tracked debris clouds...';
+    try {
+      const { entries } = await fetchDebrisCatalog();
+      state.debrisCatalog = entries;
+    } catch {
+      state.debrisCatalog = [];
+    } finally {
+      toggleDebrisEl.disabled = false;
+    }
+  }
+
+  chipDebrisEl.classList.toggle('hidden', !enabled || !state.debrisCatalog?.length);
+  if (!enabled && state.activeCategory === 'debris') {
+    state.activeCategory = 'all';
+  }
+
+  const prevNorad = state.selectedNorad;
+  const prevFollow = state.followSelected;
+  const prevInspect = state.inspect3D;
+  rebuildCombinedCatalog();
+  if (prevNorad != null && selectByNorad(prevNorad, false)) {
+    state.followSelected = prevFollow;
+    state.inspect3D = prevInspect;
+    syncFollowButtons();
+  } else if (prevNorad != null) {
+    selectSatellite(-1);
+  }
+});
+
 // Time controls
 const simUtcEl = document.getElementById('sim-utc');
 const simRateBadge = document.getElementById('sim-rate-badge');
@@ -1354,27 +1398,41 @@ topLeftPanel.addEventListener('touchend', (e) => {
 const dataStatusEl = document.getElementById('data-status');
 const btnSync = document.getElementById('btn-sync-celestrak');
 
-function loadCatalog(entries, statusLabel) {
-  if (state.orbitHistory) {
-    applyOrbitHistory(entries, state.orbitHistory);
-  }
+function rebuildCombinedCatalog() {
+  const combined =
+    state.showDebris && state.debrisCatalog?.length
+      ? [...state.activeCatalog, ...state.debrisCatalog]
+      : [...state.activeCatalog];
+
   const prevCat = state.activeCategory;
-  state.catalog = entries;
+  state.catalog = combined;
   state.selectedIndex = -1;
   state.selectedSatrec = null;
   state.workerReady = false;
   state.workerBusy = false;
 
-  buildSatellitePoints(entries);
+  buildSatellitePoints(combined);
   updateCategoryCounts();
   applyCategoryFilter(prevCat);
   setActiveCategoryChip(prevCat);
-  dataStatusEl.textContent = statusLabel;
+  dataStatusEl.textContent =
+    state.showDebris && state.debrisCatalog?.length
+      ? `${state.baseStatusLabel} + ${state.debrisCatalog.length.toLocaleString()} debris`
+      : state.baseStatusLabel;
 
   propagatorWorker.postMessage({
     type: 'init',
-    omms: entries.map((e) => e.omm),
+    omms: combined.map((e) => e.omm),
   });
+}
+
+function loadCatalog(entries, statusLabel) {
+  if (state.orbitHistory) {
+    applyOrbitHistory(entries, state.orbitHistory);
+  }
+  state.activeCatalog = entries;
+  state.baseStatusLabel = statusLabel;
+  rebuildCombinedCatalog();
 }
 
 btnSync.addEventListener('click', async () => {

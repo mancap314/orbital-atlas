@@ -57,6 +57,7 @@
           <button class="chip" data-cat="geo"><span class="dot dot-geo"></span>GEO <span class="chip-count" data-count="geo">0</span></button>
           <button class="chip" data-cat="science"><span class="dot dot-science"></span>Science / EO <span class="chip-count" data-count="science">0</span></button>
           <button class="chip" data-cat="decaying" title="Low perigee (<385 km) or high atmospheric drag (BSTAR)"><span class="dot dot-decaying"></span>Decaying <span class="chip-count" data-count="decaying">0</span></button>
+          <button id="chip-debris" class="chip hidden" data-cat="debris" title="Tracked fragmentation debris clouds (Fengyun-1C, Cosmos 2251, Iridium 33, Cosmos 1408)"><span class="dot dot-debris"></span>Debris <span class="chip-count" data-count="debris">0</span></button>
         </div>
 
         <div class="alt-filter">
@@ -126,6 +127,10 @@
           <label class="toggle-row">
             <span>Lat/Lon Graticule</span>
             <input id="toggle-grid" type="checkbox" />
+          </label>
+          <label class="toggle-row" title="Lazy-load tracked fragmentation debris clouds (off by default)">
+            <span>Show Debris</span>
+            <input id="toggle-debris" type="checkbox" />
           </label>
         </div>
 

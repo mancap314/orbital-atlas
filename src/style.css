@@ -15,6 +15,7 @@
   --geo: #7dd3a8;
   --science: #e6edf5;
   --decaying: #fb923c;
+  --debris: #b08a94;
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-mono: "JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
 }
@@ -268,6 +269,7 @@ body {
 .dot-geo { background: var(--geo); }
 .dot-science { background: var(--science); }
 .dot-decaying { background: var(--decaying); }
+.dot-debris { background: var(--debris); }
 
 .alt-filter {
   display: flex;
